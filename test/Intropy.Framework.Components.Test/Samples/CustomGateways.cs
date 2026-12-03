@@ -341,13 +341,45 @@ public sealed class EnrichingGateway : GatewayComponent
         .Publishes<OrderPlaced>(pipeline => pipeline
             .Steps(steps => steps
                 .Deserialize<OrderDeserializer>()
-                .Validate<OrderValidator>()
                 .Extract<FirstLookup>()
                 .Extract<GreetingLookup>()
+                .Validate<OrderValidator>()
                 .Transform<OrderTransformer>())
             .Idempotency((o, _) => o.OrderId, (o, _) => o.OrderDate)
             .OutputEvent(o => o.OrderId, o => o.OrderDate));
 
     protected override void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
         services.AddSingleton(new Greeting("second"));
+}
+
+/// <summary>Looks up an order's lines in another system: only the orders it knows get any.</summary>
+public sealed class LineLookup : ExtractStep<OrderRequest, Context>
+{
+    public override Task<(BusinessStepResult<OrderRequest> Result, Context Context)> ExecuteAsync(
+        OrderRequest input, Context context, CancellationToken ct) =>
+        Task.FromResult<(BusinessStepResult<OrderRequest>, Context)>(
+            (new BusinessStepResult<OrderRequest>.Success(input.OrderId.StartsWith("KNOWN-", StringComparison.Ordinal)
+                ? input with { Lines = 3 }
+                : input), context));
+}
+
+/// <summary>Validates what its extract step looked up: the validator fails an order with no lines.</summary>
+public sealed class LookupValidatingGateway : GatewayComponent
+{
+    protected override ComponentManifest Manifest { get; } = new()
+    {
+        ComponentName = "lookup-validating-gateway", Organization = "Acme", Publishes = "order-placed",
+        EventSource = "urn:Acme:lookup-validating-gateway", Port = "order-gateway-endpoint", EndpointPath = "/orders",
+    };
+
+    protected override void Inputs(GatewayInputs inputs) => inputs
+        .Accepts<OrderRequest>()
+        .Publishes<OrderPlaced>(pipeline => pipeline
+            .Steps(steps => steps
+                .Deserialize<OrderDeserializer>()
+                .Extract<LineLookup>()
+                .Validate<OrderValidator>()
+                .Transform<OrderTransformer>())
+            .Idempotency((o, _) => o.OrderId, (o, _) => o.OrderDate)
+            .OutputEvent(o => o.OrderId, o => o.OrderDate));
 }

@@ -13,8 +13,8 @@ namespace Intropy.Framework.Blocks.Extractor;
 /// <list type="number">
 ///   <item>Archive (optional, archive mode OnReceipt): copies the received payload to the archive store</item>
 ///   <item>Deserialize: deserializes the raw bytes into a POCO</item>
-///   <item>Validate: validates the POCO</item>
-///   <item>Extractor(s): Extract additional information from external sources</item>
+///   <item>Extract(s) (optional): enrich the POCO with information from other sources</item>
+///   <item>Validate: validates the POCO, including what the extract steps added</item>
 ///   <item>Idempotency check (optional): checks so that the same data has not been processed already</item>
 ///   <item>Transform: transforms the input POCO into an output POCO</item>
 ///   <item>Serialize: serializes the output POCO into string</item>
@@ -73,8 +73,8 @@ public class Extractor<TInput, TOutput, TCtx>(
                 .Start(input, context, ct)
                 .AddOptionalStep(ArchiveSteps.OnReceipt<TCtx>(archive, logger))
                 .AddStep(deserializer)
-                .AddStep(validator)
                 .AddSteps(extractors)
+                .AddStep(validator)
                 .AddOptionalStep(idempotencyChecker)
                 .AddStep(transformer)
                 .AddStep(serializer)

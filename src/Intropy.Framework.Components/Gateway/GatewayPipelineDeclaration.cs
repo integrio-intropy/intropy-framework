@@ -44,10 +44,10 @@ public sealed class GatewayPipelineDeclaration<TInput, TPayload, TCtx>
     internal DeclaredGatewaySteps<TInput, TPayload, TCtx>? DeclaredSteps => _steps;
 
     /// <summary>Names the pipeline's steps, by their role, in the order they run: the class that
-    /// deserializes the endpoint's input, the one that validates it, any that enrich it, and the one
+    /// deserializes the endpoint's input, any that enrich it, the one that validates it, and the one
     /// that transforms it to the published payload. Required.</summary>
-    /// <param name="declare">Names the steps: <c>Deserialize</c>, <c>Validate</c>, any number of
-    /// <c>Extract</c>, then <c>Transform</c> — each call offers only the steps that may come
+    /// <param name="declare">Names the steps: <c>Deserialize</c>, any number of <c>Extract</c>,
+    /// <c>Validate</c>, then <c>Transform</c> — each call offers only the steps that may come
     /// next.</param>
     /// <returns>The declaration, for chaining.</returns>
     /// <remarks>
@@ -154,10 +154,10 @@ public sealed class GatewayPipelineDeclaration<TInput, TPayload, TCtx>
         return (builder, services) =>
         {
             builder
-                .WithDeserializer((DeserializeStep<TInput, TCtx>)services.GetRequiredService(steps.Deserializer))
-                .WithValidator((ValidateStep<TInput, TCtx>)services.GetRequiredService(steps.Validator));
+                .WithDeserializer((DeserializeStep<TInput, TCtx>)services.GetRequiredService(steps.Deserializer));
             foreach (var extractor in steps.Extractors)
                 builder.WithExtractor((ExtractStep<TInput, TCtx>)services.GetRequiredService(extractor));
+            builder.WithValidator((ValidateStep<TInput, TCtx>)services.GetRequiredService(steps.Validator));
             // Without a rule the extractor leaves out its check and record steps.
             if (idempotency is { } rule)
                 builder.WithIdempotency(rule.Key, rule.At, scope: rule.Scope);

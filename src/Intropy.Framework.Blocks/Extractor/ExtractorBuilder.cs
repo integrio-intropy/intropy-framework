@@ -17,7 +17,8 @@ namespace Intropy.Framework.Blocks.Extractor;
 /// A pipeline template used for extractor components. It follows these steps:
 /// <list type="number">
 ///   <item>Deserialize: deserializes the raw bytes into a POCO</item>
-///   <item>Validate: validates the POCO</item>
+///   <item>Extract(s) (optional): enrich the POCO with information from other sources</item>
+///   <item>Validate: validates the POCO, including what the extract steps added</item>
 ///   <item>Idempotency check (optional): checks so that the same data has not been processed already</item>
 ///   <item>Transform: transforms the input POCO into an output POCO</item>
 ///   <item>Serialize: serializes the output POCO into string</item>
@@ -154,6 +155,10 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// <summary>
     /// Configures input validation using a custom validator.
     /// </summary>
+    /// <remarks>
+    /// The validator runs after the extract steps, whatever order the builder calls are made in, so
+    /// it can check what they looked up.
+    /// </remarks>
     /// <param name="validator">The <see cref="ValidateStep{T,TCtx}"/> that validates TInput</param>
     /// <returns>The builder for method chaining.</returns>
     public ExtractorBuilder<TInput, TOutput, TCtx> WithValidator(ValidateStep<TInput, TCtx> validator)
@@ -244,6 +249,10 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// <summary>
     /// Adds extractors to the pipeline. Multiple extractors can be added and will be executed in order.
     /// </summary>
+    /// <remarks>
+    /// Extract steps run after the deserializer and before the validator, whatever order the
+    /// builder calls are made in.
+    /// </remarks>
     public ExtractorBuilder<TInput, TOutput, TCtx> WithExtractor(ExtractStep<TInput, TCtx> extractor)
     {
         ArgumentNullException.ThrowIfNull(extractor);

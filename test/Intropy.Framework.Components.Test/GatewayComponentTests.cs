@@ -145,6 +145,21 @@ public class GatewayComponentTests
         Assert.EndsWith("ORD-1:first:second", Assert.Single(host.Idempotency.Committed).Id, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("KNOWN-1", HttpStatusCode.Accepted)]
+    [InlineData("UNKNOWN-1", HttpStatusCode.UnprocessableEntity)]
+    public async Task Post_WithAnExtractStep_ValidatesWhatItLookedUp(string orderId, HttpStatusCode expected)
+    {
+        await using var host = new GatewayTestHost<LookupValidatingGateway>();
+
+        // The request has no lines; only the lookup can give it some, and the validator runs after it.
+        using var response = await host.PostAsync(
+            $$"""{"orderId":"{{orderId}}","orderDate":"2026-01-15T09:30:00+00:00","lines":0}""");
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.Accepted ? 1 : 0, host.Topic.Count);
+    }
+
     [Fact]
     public async Task Post_WithTheComponentsContext_RunsTheStepsAndRulesOnIt()
     {
