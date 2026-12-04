@@ -1,3 +1,4 @@
+using System.Net;
 using Intropy.Contracts.BusinessIncidentService;
 using Intropy.Framework.Blocks.Extractor.Steps;
 using Intropy.Framework.Blocks.Shared;
@@ -377,6 +378,40 @@ public sealed class LookupValidatingGateway : GatewayComponent
         .Publishes<OrderPlaced>(pipeline => pipeline
             .Steps(steps => steps
                 .Deserialize<OrderDeserializer>()
+                .Extract<LineLookup>()
+                .Validate<OrderValidator>()
+                .Transform<OrderTransformer>())
+            .Idempotency((o, _) => o.OrderId, (o, _) => o.OrderDate)
+            .OutputEvent(o => o.OrderId, o => o.OrderDate));
+}
+
+/// <summary>Looks the order up in a routing service the system runs itself, which is down for orders
+/// whose id starts with "DOWN-": it throws, as a real client does.</summary>
+public sealed class RoutingServiceLookup : TechnicalExtractStep<OrderRequest, Context>
+{
+    public override Task<(TechnicalStepResult<OrderRequest> Result, Context Context)> ExecuteAsync(
+        OrderRequest input, Context context, CancellationToken ct) =>
+        input.OrderId.StartsWith("DOWN-", StringComparison.Ordinal)
+            ? throw new HttpRequestException("The routing service is unavailable", null, HttpStatusCode.ServiceUnavailable)
+            : Task.FromResult<(TechnicalStepResult<OrderRequest>, Context)>(
+                (new TechnicalStepResult<OrderRequest>.Success(input), context));
+}
+
+/// <summary>Declares a technical extract step before a business one.</summary>
+public sealed class TechnicalLookupGateway : GatewayComponent
+{
+    protected override ComponentManifest Manifest { get; } = new()
+    {
+        ComponentName = "technical-lookup-gateway", Organization = "Acme", Publishes = "order-placed",
+        EventSource = "urn:Acme:technical-lookup-gateway", Port = "order-gateway-endpoint", EndpointPath = "/orders",
+    };
+
+    protected override void Inputs(GatewayInputs inputs) => inputs
+        .Accepts<OrderRequest>()
+        .Publishes<OrderPlaced>(pipeline => pipeline
+            .Steps(steps => steps
+                .Deserialize<OrderDeserializer>()
+                .Extract<RoutingServiceLookup>()
                 .Extract<LineLookup>()
                 .Validate<OrderValidator>()
                 .Transform<OrderTransformer>())

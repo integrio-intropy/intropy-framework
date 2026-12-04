@@ -42,7 +42,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
 
     private DeserializeStep<TInput, TCtx>? _deserializer;
     private ValidateStep<TInput, TCtx>? _validator;
-    private readonly List<ExtractStep<TInput, TCtx>> _extractors = new();
+    private readonly List<IExtractStep<TInput, TCtx>> _extractors = new();
     private TransformStep<TInput, TOutput, TCtx>? _transformer;
     private SerializeStep<TOutput, TCtx>? _serializer;
     private SendStep<TCtx>? _sender;
@@ -253,7 +253,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// Extract steps run after the deserializer and before the validator, whatever order the
     /// builder calls are made in.
     /// </remarks>
-    public ExtractorBuilder<TInput, TOutput, TCtx> WithExtractor(ExtractStep<TInput, TCtx> extractor)
+    public ExtractorBuilder<TInput, TOutput, TCtx> WithExtractor(IExtractStep<TInput, TCtx> extractor)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         _extractors.Add(extractor);
@@ -270,11 +270,11 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// which is each file's own scope for a hosted extractor — so a scoped registration exercises
     /// its per-file lifetime.
     /// </remarks>
-    /// <typeparam name="TStep">The concrete <see cref="ExtractStep{TInput,TCtx}"/> to resolve from DI.</typeparam>
+    /// <typeparam name="TStep">The concrete <see cref="ExtractStep{TInput,TCtx}"/> or <see cref="TechnicalExtractStep{TInput,TCtx}"/> to resolve from DI.</typeparam>
     /// <returns>The builder for method chaining.</returns>
     /// <exception cref="InvalidOperationException">Thrown when no <typeparamref name="TStep"/> is registered in the service provider.</exception>
     public ExtractorBuilder<TInput, TOutput, TCtx> WithExtractor<TStep>()
-        where TStep : ExtractStep<TInput, TCtx>
+        where TStep : class, IExtractStep<TInput, TCtx>
         => WithExtractor(StepFromServices.Resolve<TStep>(_serviceProvider));
 
     /// <summary>

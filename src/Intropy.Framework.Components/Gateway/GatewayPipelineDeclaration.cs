@@ -1,6 +1,7 @@
 using Intropy.Framework.Blocks.Extractor;
 using Intropy.Framework.Blocks.Extractor.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Intropy.Framework.Components.Gateway;
@@ -156,7 +157,7 @@ public sealed class GatewayPipelineDeclaration<TInput, TPayload, TCtx>
             builder
                 .WithDeserializer((DeserializeStep<TInput, TCtx>)services.GetRequiredService(steps.Deserializer));
             foreach (var extractor in steps.Extractors)
-                builder.WithExtractor((ExtractStep<TInput, TCtx>)services.GetRequiredService(extractor));
+                builder.WithExtractor((IExtractStep<TInput, TCtx>)services.GetRequiredService(extractor));
             builder.WithValidator((ValidateStep<TInput, TCtx>)services.GetRequiredService(steps.Validator));
             // Without a rule the extractor leaves out its check and record steps.
             if (idempotency is { } rule)

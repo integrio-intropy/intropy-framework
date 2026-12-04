@@ -100,7 +100,7 @@ validates it, and the one that transforms it to the payload.
 ```csharp
 .Steps(steps => steps
     .Deserialize<OrderDeserializer>()
-    .Extract<CustomerLookup>()     // optional, repeatable: ExtractStep<TIn, Context>
+    .Extract<CustomerLookup>()     // optional, repeatable: ExtractStep or TechnicalExtractStep
     .Extract<PriceLookup>()
     .Validate<OrderValidator>()
     .Transform<OrderTransformer>())
@@ -108,7 +108,9 @@ validates it, and the one that transforms it to the payload.
 
 Each call offers only the steps that may come next, so a declaration that compiles is complete and
 in order. Extract steps enrich the deserialized input and run in the order declared, before the
-validator, so it can check what they looked up. The idempotency check runs after the validator: the
+validator, so it can check what they looked up. An `ExtractStep`'s failure is a business incident
+(`422`); derive from `TechnicalExtractStep` for a lookup against a service the system runs itself,
+whose failure is technical: `503` with `Retry-After` when it is transient, `500` otherwise. The idempotency check runs after the validator: the
 idempotency key may read what the extract steps add, and they run for duplicates too. The
 pipeline's rules — `Idempotency`, `OutputEvent`, `Incidents` — configure the steps the framework
 owns, which are not declared here.
@@ -210,7 +212,7 @@ while another does not.
 | `.WithContext(factory)`, between `Accepts` and `Publishes` | no | The pipeline runs on `Context` |
 | `.Publishes<TPayload>(pipeline => …)` | yes, the same type on every endpoint | — |
 | pipeline `.Steps(steps => steps.Deserialize<…>().Validate<…>().Transform<…>())` | yes | — |
-| steps `.Extract<TStep>()`, between `Deserialize` and `Validate` | no, repeatable | No extract steps |
+| steps `.Extract<TStep>()` (an `ExtractStep` or a `TechnicalExtractStep`), between `Deserialize` and `Validate` | no, repeatable | No extract steps |
 | pipeline `.Idempotency(key, at)` or `.NoIdempotency()` | yes, one of the two | — |
 | pipeline `.OutputEvent(subject, at)` | yes | — |
 | pipeline `.Incidents(rule)` | no | `IncidentRule.ByBusinessIdOrRequest`: the business id once a step sets `BusinessIncidentContextKeys.BusinessId` (identity and subject), else the request id (subject `request:<id>`) |

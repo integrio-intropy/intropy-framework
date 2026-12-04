@@ -520,6 +520,48 @@ public class LoaderTests
     }
 
     [Fact]
+    public async Task Execute_WhenATechnicalExtractStepFails_IsATechnicalFailureAndNoIncidentIsRouted()
+    {
+        // Arrange
+        var cloudEvent = CreateCloudEvent("1337", "John Doe");
+        var sender = new CustomerSender();
+        var pipeline = GetPipelineBuilder(_serviceCollection.BuildServiceProvider(), sender: sender)
+            .WithExtractor(new CustomerDirectoryLookup(available: false))
+            .Build();
+
+        // Act
+        var (result, _) = await pipeline.Execute(cloudEvent, GetInitialContext());
+
+        // Assert: an outage of our own is not a verdict on the data, so no incident is routed and
+        // the message is left for redelivery
+        var failure = Assert.IsType<StepResult<byte[]>.TechnicalFailure>(result);
+        Assert.Equal("The customer directory is unavailable", failure.Value.Description);
+        Assert.Equal(0, sender.SentCount);
+        await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
+        await _idempotencyServiceClient.DidNotReceive().CommitAsync(Arg.Any<MessageInfo>());
+    }
+
+    [Fact]
+    public async Task Execute_WithBusinessAndTechnicalExtractSteps_RunsThemInTheOrderAdded()
+    {
+        // Arrange
+        var cloudEvent = CreateCloudEvent("1337", " John Doe ");
+        var sender = new CustomerSender();
+        var pipeline = GetPipelineBuilder(_serviceCollection.BuildServiceProvider(), sender: sender)
+            .WithExtractor(new CustomerNameNormalizer())
+            .WithExtractor(new CustomerDirectoryLookup())
+            .Build();
+
+        // Act
+        var (result, _) = await pipeline.Execute(cloudEvent, GetInitialContext());
+
+        // Assert: the directory saw the normalized name
+        Assert.IsType<StepResult<byte[]>.Success>(result);
+        Assert.Equal("JOHN DOE (directory)", CustomerSerializer.Read(Assert.Single(sender.SentPayloads)).Name);
+    }
+
+    [Fact]
     public async Task PassThroughSerializer_ReturnsItsInputUntouched()
     {
         var bytes = new byte[] { 0xEF, 0xBB, 0xBF, 0x3C, 0x0D, 0x0A };

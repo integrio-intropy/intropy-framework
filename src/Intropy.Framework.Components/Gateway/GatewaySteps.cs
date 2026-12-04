@@ -1,5 +1,6 @@
 using Intropy.Framework.Blocks.Extractor.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 
 namespace Intropy.Framework.Components.Gateway;
 
@@ -57,10 +58,11 @@ public sealed class DeserializedGatewaySteps<TInput, TPayload, TCtx>
     /// another system, say. Optional; several run in the order declared, after the deserializer and
     /// before the validator.</summary>
     /// <typeparam name="TExtractor">The extract step, deriving from
-    /// <see cref="ExtractStep{TInput,TCtx}"/>.</typeparam>
+    /// <see cref="ExtractStep{TInput,TCtx}"/>, whose failures are business incidents, or from
+    /// <see cref="TechnicalExtractStep{TInput,TCtx}"/>, whose failures are technical.</typeparam>
     /// <returns>The steps, to name further extract steps and the validator.</returns>
     public DeserializedGatewaySteps<TInput, TPayload, TCtx> Extract<TExtractor>()
-        where TExtractor : ExtractStep<TInput, TCtx> =>
+        where TExtractor : class, IExtractStep<TInput, TCtx> =>
         new(_deserializer, [.. _extractors, typeof(TExtractor)]);
 
     /// <summary>The step that validates <typeparamref name="TInput"/>, including what the extract

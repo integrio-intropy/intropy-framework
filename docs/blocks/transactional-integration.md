@@ -167,6 +167,13 @@ builder.Services.AddSendPipeline<Order, Invoice, Context>("order-send",
             ctx => ctx.Metadata["message_id"]));
 ```
 
+An extract step's failures are business incidents. For a lookup against a service the system runs
+itself, such as an internal API or a state store, derive from `TechnicalExtractStep` instead: a
+failure is then a `TechnicalFailure`, the message remains on the topic for retry and is
+dead-lettered at the broker's delivery limit, and no business incident is routed. Both kinds can be
+added with `WithExtractor` and run in the order they are added. See
+[Loader: TechnicalExtractStep](loader.md#technicalextractstep-optional) for an example.
+
 ## Claim check
 
 Brokers cap message size — Azure Service Bus Standard at 256 KB, for example — and a source file
