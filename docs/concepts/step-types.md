@@ -148,6 +148,7 @@ The Blocks package provides pre-named step abstractions for common integration p
 |---|---|---|
 | `DeserializeStep<TInput, TCtx>` | `BusinessStep<ReadOnlyMemory<byte>, TInput, TCtx>` | Raw bytes → typed object |
 | `ExtractStep<TInput, TCtx>` | `BusinessStep<TInput, TInput, TCtx>` | Enrichment (same type in/out) |
+| `TechnicalExtractStep<TInput, TCtx>` | `TechnicalStep<TInput, TInput, TCtx>` | Enrichment from a service we run (same type in/out) |
 | `ValidateStep<T, TCtx>` | `BusinessStep<T, T, TCtx>` | Validation (same type in/out) |
 | `TransformStep<TInput, TOutput, TCtx>` | `TechnicalStep<TInput, TOutput, TCtx>` | Type conversion |
 | `SerializeStep<T, TCtx>` | `TechnicalStep<T, byte[], TCtx>` | Typed object → bytes |
@@ -164,6 +165,7 @@ still take the transformed output.
 |---|---|---|
 | `DeserializeStep<TInput, TCtx>` | `BusinessStep<ReadOnlyMemory<byte>, TInput, TCtx>` | Raw bytes → typed object |
 | `ExtractStep<TInput, TCtx>` | `BusinessStep<TInput, TInput, TCtx>` | Enrichment (same type in/out) |
+| `TechnicalExtractStep<TInput, TCtx>` | `TechnicalStep<TInput, TInput, TCtx>` | Enrichment from a service we run (same type in/out) |
 | `ValidateStep<T, TCtx>` | `BusinessStep<T, T, TCtx>` | Validation (same type in/out) |
 | `TransformStep<TInput, TOutput, TCtx>` | `TechnicalStep<TInput, TOutput, TCtx>` | Type conversion |
 | `SerializeStep<T, TCtx>` | `TechnicalStep<T, byte[], TCtx>` | Typed object → bytes (`PassThroughSerializer<TCtx>` for `byte[]`) |
@@ -182,10 +184,24 @@ still take the transformed output.
 |---|---|---|
 | `DeserializeStep<TInput, TCtx>` | `BusinessStep<string, TInput, TCtx>` | String → typed object |
 | `ExtractStep<TInput, TCtx>` | `BusinessStep<TInput, TInput, TCtx>` | Enrichment (same type in/out) |
+| `TechnicalExtractStep<TInput, TCtx>` | `TechnicalStep<TInput, TInput, TCtx>` | Enrichment from a service we run (same type in/out) |
 | `ValidateStep<T, TCtx>` | `BusinessStep<T, T, TCtx>` | Validation (same type in/out) |
 | `TransformStep<TInput, TOutput, TCtx>` | `TechnicalStep<TInput, TOutput, TCtx>` | Type conversion |
 | `SerializeStep<T, TCtx>` | `TechnicalStep<T, CloudEvent, TCtx>` | Typed object → CloudEvent |
 | `SendStep<TCtx>` | `TechnicalStep<CloudEvent, CloudEvent, TCtx>` | Publish CloudEvent |
+
+### Business or technical extract steps
+
+Every block that takes extract steps offers two base classes, and its builder's `WithExtractor`
+takes either. Both are named `Extract` in traces. Pick the base class by what a failed lookup means:
+
+- `ExtractStep` when the data is wrong, such as a reference the source doesn't know. The failure is
+  a business incident. A lookup that only finds nothing can also return its input unchanged and
+  leave the decision to the validator, which runs after the extract steps.
+- `TechnicalExtractStep` when a service the system runs itself is unavailable or answers with an
+  error. The failure is technical: the item is retried and no business incident is routed.
+
+One step can't return both kinds: split a lookup that needs both into two steps.
 
 !!! warning "Namespace differences"
     The Send pipeline and Extractor have separate step abstractions in different

@@ -45,6 +45,15 @@ public sealed class PassThroughExtractor : ExtractStep<MyInput, MyContext>
     }
 }
 
+/// <summary>A lookup in a state store we run ourselves, which is down: it throws, as a real client
+/// does.</summary>
+public sealed class UnavailableStateStoreLookup : TechnicalExtractStep<MyInput, MyContext>
+{
+    public override Task<(TechnicalStepResult<MyInput> Result, MyContext Context)> ExecuteAsync(MyInput input,
+        MyContext context, CancellationToken ct) =>
+        throw new IOException("The state store refused the connection");
+}
+
 /// <summary>A validator whose rejections are terminal: malformed data has to be fixed in the
 /// source system, so retrying the same item would only re-raise the same incident.</summary>
 public sealed class SchemaValidator : ValidateStep<MyInput, MyContext>

@@ -23,7 +23,7 @@ public class SendPipelineBuilder<TInput, TOutput, TCtx>
     private readonly ILogger _logger;
 
     private DeserializeStep<TInput, TCtx>? _deserializer;
-    private readonly List<ExtractStep<TInput, TCtx>> _extractors = [];
+    private readonly List<IExtractStep<TInput, TCtx>> _extractors = [];
     private ValidateStep<TInput, TCtx>? _validator;
     private TransformStep<TInput, TOutput, TCtx>? _transformer;
     private SerializeStep<TOutput, TCtx>? _serializer;
@@ -145,10 +145,10 @@ public class SendPipelineBuilder<TInput, TOutput, TCtx>
     /// <summary>
     /// Adds extractors to the pipeline. Multiple extractors can be added and will be executed in order.
     /// </summary>
-    /// <param name="extractor">The <see cref="ExtractStep{TInput,TContext}"/> that extracts additional data.</param>
+    /// <param name="extractor">The <see cref="ExtractStep{TInput,TContext}"/> or <see cref="TechnicalExtractStep{TInput,TContext}"/> that extracts additional data.</param>
     /// <returns>The builder for method chaining.</returns>
     public SendPipelineBuilder<TInput, TOutput, TCtx> WithExtractor(
-        ExtractStep<TInput, TCtx> extractor)
+        IExtractStep<TInput, TCtx> extractor)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         _extractors.Add(extractor);

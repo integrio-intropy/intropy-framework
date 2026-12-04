@@ -57,7 +57,7 @@ public class Loader<TInput, TOutput, TCtx>(
     string pipelineName,
     ILogger logger,
     DeserializeStep<TInput, TCtx> deserializer,
-    IReadOnlyList<ExtractStep<TInput, TCtx>> extractors,
+    IReadOnlyList<IExtractStep<TInput, TCtx>> extractors,
     ValidateStep<TInput, TCtx> validator,
     TransformStep<TInput, TOutput, TCtx> transformer,
     SerializeStep<TOutput, TCtx> serializer,
@@ -91,7 +91,7 @@ public class Loader<TInput, TOutput, TCtx>(
                     .Start(input, context, ct)
                     .AddOptionalStep(ArchiveSteps.OnReceipt<TCtx>(archive, logger))
                     .AddStep(deserializer)
-                    .AddSteps(extractors)
+                    .AddExtractSteps(extractors)
                     .AddStep(validator)
                     .AddOptionalStep(idempotencyChecker)
                     .AddStep(transformer)

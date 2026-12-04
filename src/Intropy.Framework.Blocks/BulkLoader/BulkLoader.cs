@@ -34,8 +34,8 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
     private readonly string _pipelineName;
     private readonly ILogger _logger;
     private readonly DeserializeStep<TInput, TCtx> _deserializer;
-    private readonly IReadOnlyList<ExtractStep<TInput, TCtx>> _leadingExtractors;
-    private readonly IReadOnlyList<(BatchExtractStep<TInput, TCtx> Batch, IReadOnlyList<ExtractStep<TInput, TCtx>> Then)> _batchExtractors;
+    private readonly IReadOnlyList<IExtractStep<TInput, TCtx>> _leadingExtractors;
+    private readonly IReadOnlyList<(BatchExtractStep<TInput, TCtx> Batch, IReadOnlyList<IExtractStep<TInput, TCtx>> Then)> _batchExtractors;
     private readonly ValidateStep<TInput, TCtx> _validator;
     private readonly TransformStep<TInput, TOutput, TCtx> _transformer;
     private readonly SendStep<TOutput, TCtx>? _sender;
@@ -67,7 +67,7 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
         string pipelineName,
         ILogger logger,
         DeserializeStep<TInput, TCtx> deserializer,
-        IReadOnlyList<(ExtractStep<TInput, TCtx>? PerMessage, BatchExtractStep<TInput, TCtx>? Batch)> extractors,
+        IReadOnlyList<(IExtractStep<TInput, TCtx>? PerMessage, BatchExtractStep<TInput, TCtx>? Batch)> extractors,
         ValidateStep<TInput, TCtx> validator,
         TransformStep<TInput, TOutput, TCtx> transformer,
         SendStep<TOutput, TCtx>? sender,
@@ -96,8 +96,8 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
 
         // Group the extractors at each batch extractor: the per-message ones before the first run in
         // the same pass as Deserialize, and those after each batch extractor in the pass it resumes.
-        var leading = new List<ExtractStep<TInput, TCtx>>();
-        var batches = new List<(BatchExtractStep<TInput, TCtx>, IReadOnlyList<ExtractStep<TInput, TCtx>>)>();
+        var leading = new List<IExtractStep<TInput, TCtx>>();
+        var batches = new List<(BatchExtractStep<TInput, TCtx>, IReadOnlyList<IExtractStep<TInput, TCtx>>)>();
         var group = leading;
         foreach (var (perMessage, batch) in extractors)
         {
@@ -172,14 +172,14 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
             var extracted = await PerMessageAsync(batch, spans, ended, (item, _, token) =>
                 Pipeline.Start(item.Input, item.Context, token)
                     .AddStep(_deserializer)
-                    .AddSteps(_leadingExtractors), ct);
+                    .AddExtractSteps(_leadingExtractors), ct);
 
             foreach (var (batchExtractor, then) in _batchExtractors)
             {
                 extracted = await BatchStage.ApplyAsync(extracted, batchExtractor, ct, spans);
                 if (then.Count > 0)
                     extracted = await PerMessageAsync(extracted, spans, ended, (entry, _, token) =>
-                        BulkPipeline.Resume(entry.Result, entry.Context, token).AddSteps(then), ct);
+                        BulkPipeline.Resume(entry.Result, entry.Context, token).AddExtractSteps(then), ct);
             }
 
             if (_sender is not null)

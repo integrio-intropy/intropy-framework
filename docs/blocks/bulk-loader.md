@@ -66,7 +66,7 @@ Per-message and batch extractors can be mixed. They run in the order they are ad
 
 | Position | Per message | Once per batch |
 |----------|-------------|----------------|
-| Extract | `WithExtractor(ExtractStep)` | `WithBatchExtractor(BatchExtractStep)` |
+| Extract | `WithExtractor(ExtractStep)` or `WithExtractor(TechnicalExtractStep)` | `WithBatchExtractor(BatchExtractStep)` |
 | Send | `WithSender(SendStep)` | `WithBatchSender(BatchSendStep)` |
 
 Each also has a `<TStep>()` overload that resolves the step's concrete type from DI. `WithSenderFromServices()` resolves a registered `SendStep<TOutput, TCtx>`, and `WithBatchSenderFromServices()` resolves a registered `BatchSendStep<TOutput, TCtx>`.
@@ -95,6 +95,7 @@ public sealed class ProductLookup(IProductSource source) : BatchExtractStep<Prod
 - **The input has room for what is extracted.** A batch extractor returns the same type it is given, like `ExtractStep`. When messages carry only a reference, have the deserializer produce a model with the reference and an empty slot for the data, and let the extractor fill it in.
 - **Duplicates are the step's to collapse.** The step gets every message, including several that name the same thing. Ask the external system once per distinct key, and give each message its own result.
 - **One message's problem is that message's result.** A reference the source doesn't know, or a record the destination rejects, is that entry's own `BusinessFailure`. The other messages go on.
+- **A per-message lookup against a service we run is technical.** A `TechnicalExtractStep`, as in the [Loader](loader.md#technicalextractstep-optional), makes a failed lookup that message's own `TechnicalFailure`: it is left for redelivery with no business incident, and the other messages go on.
 - **A failed send is a business failure, per message or batch.** A per-message `SendStep` is a business step, as in the Loader, so a send that throws is that message's own retriable business failure (see [Loader: SendStep](loader.md#sendstep)); the other messages go on. A `BatchSendStep` that throws fails every message in the call the same way. A receipt sender (`WithReceiptSender`) runs per message and is a `SendReceiptStep`, whose failure is technical, as in the Loader.
 - **An exception fails every message in the call.** An exception the step doesn't catch becomes the same business failure for every entry. It is retriable by default, so the messages are redelivered; override `ExceptionsAreRetriable` to make it terminal, and `MapException` to shape the incident.
 

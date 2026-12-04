@@ -40,7 +40,7 @@ public class LoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
     private readonly ILogger _logger;
 
     private DeserializeStep<TInput, TCtx>? _deserializer;
-    private readonly List<ExtractStep<TInput, TCtx>> _extractors = new();
+    private readonly List<IExtractStep<TInput, TCtx>> _extractors = new();
     private ValidateStep<TInput, TCtx>? _validator;
     private TransformStep<TInput, TOutput, TCtx>? _transformer;
     private SerializeStep<TOutput, TCtx>? _serializer;
@@ -156,7 +156,7 @@ public class LoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// <summary>
     /// Adds extractors to the pipeline. Multiple extractors can be added and will be executed in order.
     /// </summary>
-    public LoaderBuilder<TInput, TOutput, TCtx> WithExtractor(ExtractStep<TInput, TCtx> extractor)
+    public LoaderBuilder<TInput, TOutput, TCtx> WithExtractor(IExtractStep<TInput, TCtx> extractor)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         _extractors.Add(extractor);
@@ -174,11 +174,11 @@ public class LoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// its per-message lifetime. In a routing loader, each route builds its own pipeline, so one
     /// route's generic resolution does not clash with another route's step type.
     /// </remarks>
-    /// <typeparam name="TStep">The concrete <see cref="ExtractStep{TInput,TCtx}"/> to resolve from DI.</typeparam>
+    /// <typeparam name="TStep">The concrete <see cref="ExtractStep{TInput,TCtx}"/> or <see cref="TechnicalExtractStep{TInput,TCtx}"/> to resolve from DI.</typeparam>
     /// <returns>The builder for method chaining.</returns>
     /// <exception cref="InvalidOperationException">Thrown when no <typeparamref name="TStep"/> is registered in the service provider.</exception>
     public LoaderBuilder<TInput, TOutput, TCtx> WithExtractor<TStep>()
-        where TStep : ExtractStep<TInput, TCtx>
+        where TStep : class, IExtractStep<TInput, TCtx>
         => WithExtractor(StepFromServices.Resolve<TStep>(_serviceProvider));
 
     /// <summary>

@@ -4,6 +4,7 @@ using Intropy.Contracts.IdempotencyService;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Core.Configuration;
+using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Blocks.Test.Loader;
 using Microsoft.Extensions.DependencyInjection;
@@ -100,6 +101,19 @@ internal sealed class LoggingExtractor(string name, List<string> log) : ExtractS
 
 /// <summary>Fills in each customer's name from a directory in one call, as a batch lookup would. A
 /// customer the directory does not know fails on its own.</summary>
+/// <summary>Checks each customer against a service we run ourselves, which is down for one of them.</summary>
+internal sealed class CustomerStatusCheck(string unavailableFor) : TechnicalExtractStep<LoaderCustomerIn, Context>
+{
+    public override Task<(TechnicalStepResult<LoaderCustomerIn> Result, Context Context)> ExecuteAsync(
+        LoaderCustomerIn input, Context context, CancellationToken ct)
+    {
+        TechnicalStepResult<LoaderCustomerIn> result = input.CustomerId == unavailableFor
+            ? new TechnicalStepResult<LoaderCustomerIn>.Failure(new TechnicalFailure("The status service timed out"))
+            : new TechnicalStepResult<LoaderCustomerIn>.Success(input);
+        return Task.FromResult((result, context));
+    }
+}
+
 internal sealed class BatchNameLookup(IReadOnlyDictionary<string, string> directory, string name = "lookup",
     List<string>? log = null) : BatchExtractStep<LoaderCustomerIn, Context>
 {
@@ -394,6 +408,27 @@ public class BulkLoaderTests
             Assert.True(Assert.IsType<StepResult<LoaderCustomerOut>.BusinessFailure>(r.Result).Retriable));
         Assert.Empty(sender.Calls);
         await _idempotencyServiceClient.DidNotReceive().CommitAsync(Arg.Any<MessageInfo>());
+    }
+
+    [Fact]
+    public async Task Execute_WhenATechnicalExtractStepFailsForOneMessage_OnlyThatMessageIsATechnicalFailure_WithNoIncident()
+    {
+        var sender = new BatchCustomerSender();
+        var pipeline = Builder(sender)
+            .WithBatchExtractor(new BatchNameLookup(s_directory))
+            .WithExtractor(new CustomerStatusCheck(unavailableFor: "2"))
+            .Build();
+
+        var results = await pipeline.Execute(References("1", "2", "3"));
+
+        // The outage is ours, not the data's: that message is left for redelivery with no incident,
+        // and the others are sent.
+        Assert.IsType<StepResult<LoaderCustomerOut>.Success>(results[0].Result);
+        var failure = Assert.IsType<StepResult<LoaderCustomerOut>.TechnicalFailure>(results[1].Result);
+        Assert.Equal("The status service timed out", failure.Value.Description);
+        Assert.IsType<StepResult<LoaderCustomerOut>.Success>(results[2].Result);
+        Assert.Equal([1, 3], Assert.Single(sender.Calls).Select(e => e.Value.CustomerId));
+        await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(default!, default!, default!, default!, default);
     }
 
     [Fact]

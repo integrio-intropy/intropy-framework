@@ -125,6 +125,35 @@ public class EnrichWithAddress : ExtractStep<CustomerRecord, Context>
 }
 ```
 
+### TechnicalExtractStep (optional)
+
+Extends `TechnicalStep<TInput, TInput, TCtx>`. An extract step for a lookup against a service the system runs itself, such as an internal API or a state store. When that service is down, times out or answers with an error, the fault is ours to fix, not a problem with the data. So a failure is a `TechnicalFailure`, and no business incident is routed. An exception the step doesn't catch is a technical failure too.
+
+```csharp
+public class LookupRoute : TechnicalExtractStep<CustomerRecord, Context>
+{
+    private readonly IRoutingClient _routing;
+
+    public LookupRoute(IRoutingClient routing) => _routing = routing;
+
+    public override async Task<(TechnicalStepResult<CustomerRecord> Result, Context Context)> ExecuteAsync(
+        CustomerRecord input, Context context, CancellationToken ct)
+    {
+        var route = await _routing.GetRouteAsync(input.Id, ct); // throws when the service is down
+        return (new TechnicalStepResult<CustomerRecord>.Success(input with { Route = route }), context);
+    }
+}
+```
+
+Add it with `WithExtractor`, as you would an `ExtractStep`. Both kinds can be mixed, and they run in the order they are added. Pick the base class by what a failure means:
+
+| A failed lookup means | Use |
+|---|---|
+| Something is wrong with the data, such as a reference the source doesn't know | `ExtractStep`, or return the input unchanged and let the validator fail it |
+| A service we run is unavailable or answers with an error | `TechnicalExtractStep` |
+
+On a technical failure a hosted extractor leaves the source item where it is, so the next run picks it up again. A gateway answers `503 Service Unavailable` with `Retry-After` when the failure is transient (a timeout, a 5xx answer, a refused connection) and `500` otherwise.
+
 ### TransformStep
 
 Extends `TechnicalStep<TInput, TOutput, TCtx>`. Converts from the source model to the canonical model:

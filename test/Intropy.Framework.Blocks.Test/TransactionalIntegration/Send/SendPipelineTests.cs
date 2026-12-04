@@ -104,6 +104,29 @@ public class SendPipelineTests
     }
 
     [Fact]
+    public async Task Pipeline_WhenATechnicalExtractStepThrows_IsATechnicalFailure_AndNoIncidentIsRouted()
+    {
+        // Arrange: a business extract step, then a technical one whose state store is down
+        var sender = new CapturingSender();
+        var pipeline = GetPreparedPipelineBuilder()
+            .WithExtractor(new UnavailableStateStoreLookup())
+            .WithSender(sender)
+            .Build();
+
+        // Act
+        var (result, _) = await pipeline.Execute(Input("123"), MyContext.Create());
+
+        // Assert: the message is left for redelivery, and in the end the dead-letter queue, with no
+        // business incident in front of the business users
+        var failure = Assert.IsType<StepResult<byte[]>.TechnicalFailure>(result);
+        Assert.IsType<IOException>(failure.Value.Exception);
+        Assert.Null(sender.Received);
+        await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
+        await _idempotencyServiceClient.DidNotReceiveWithAnyArgs().CommitAsync(Arg.Any<MessageInfo>());
+    }
+
+    [Fact]
     public async Task Pipeline_ShouldProcess_WhenIdempotencyNotConfigured()
     {
         // Arrange

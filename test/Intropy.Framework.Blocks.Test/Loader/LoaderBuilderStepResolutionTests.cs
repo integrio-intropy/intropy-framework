@@ -28,6 +28,7 @@ public class LoaderBuilderStepResolutionTests
         var validator = Assert.Throws<InvalidOperationException>(() => builder.WithValidator<ValidateStep<int, Context>>());
         var transformer = Assert.Throws<InvalidOperationException>(() => builder.WithTransformer<TransformStep<int, int, Context>>());
         var extractor = Assert.Throws<InvalidOperationException>(() => builder.WithExtractor<ExtractStep<int, Context>>());
+        var technicalExtractor = Assert.Throws<InvalidOperationException>(() => builder.WithExtractor<TechnicalExtractStep<int, Context>>());
         var serializer = Assert.Throws<InvalidOperationException>(() => builder.WithSerializer<SerializeStep<int, Context>>());
         var sender = Assert.Throws<InvalidOperationException>(() => builder.WithSender<SendStep<Context>>());
 
@@ -36,6 +37,7 @@ public class LoaderBuilderStepResolutionTests
         Assert.Contains("not registered in the service provider", validator.Message);
         Assert.Contains("not registered in the service provider", transformer.Message);
         Assert.Contains("not registered in the service provider", extractor.Message);
+        Assert.Contains("not registered in the service provider", technicalExtractor.Message);
         Assert.Contains("not registered in the service provider", serializer.Message);
         Assert.Contains("not registered in the service provider", sender.Message);
     }
@@ -48,6 +50,7 @@ public class LoaderBuilderStepResolutionTests
                 .AddSingleton(Substitute.For<ValidateStep<int, Context>>())
                 .AddSingleton(Substitute.For<TransformStep<int, int, Context>>())
                 .AddSingleton(Substitute.For<ExtractStep<int, Context>>())
+                .AddSingleton(Substitute.For<TechnicalExtractStep<int, Context>>())
                 .AddSingleton(Substitute.For<SerializeStep<int, Context>>())
                 .AddSingleton(Substitute.For<SendStep<Context>>())
                 .BuildServiceProvider())
@@ -56,6 +59,7 @@ public class LoaderBuilderStepResolutionTests
             .WithValidator<ValidateStep<int, Context>>()
             .WithTransformer<TransformStep<int, int, Context>>()
             .WithExtractor<ExtractStep<int, Context>>()
+            .WithExtractor<TechnicalExtractStep<int, Context>>()
             .WithSerializer<SerializeStep<int, Context>>()
             .WithSender<SendStep<Context>>()
             .WithBusinessIncidents(_ => "test", _ => "test");

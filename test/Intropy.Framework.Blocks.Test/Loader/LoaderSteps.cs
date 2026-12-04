@@ -3,6 +3,7 @@ using System.Text.Json;
 using Intropy.Contracts.BusinessIncidentService;
 using Intropy.Framework.Blocks.Loader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
 namespace Intropy.Framework.Blocks.Test.Loader;
@@ -102,6 +103,26 @@ public sealed class CustomerNameNormalizer : ExtractStep<LoaderCustomerIn, Conte
 
         return Task.FromResult<(BusinessStepResult<LoaderCustomerIn>, Context)>(
             (new BusinessStepResult<LoaderCustomerIn>.Success(normalized), context));
+    }
+}
+
+/// <summary>Looks the customer up in a service we run ourselves; when it is down, that is ours to fix.</summary>
+public sealed class CustomerDirectoryLookup(bool available = true) : TechnicalExtractStep<LoaderCustomerIn, Context>
+{
+    public int Calls { get; private set; }
+
+    public override Task<(TechnicalStepResult<LoaderCustomerIn> Result, Context Context)> ExecuteAsync(
+        LoaderCustomerIn input, Context context, CancellationToken ct)
+    {
+        Calls++;
+        TechnicalStepResult<LoaderCustomerIn> result = available
+            ? new TechnicalStepResult<LoaderCustomerIn>.Success(new LoaderCustomerIn
+            {
+                CustomerId = input.CustomerId,
+                Name = $"{input.Name} (directory)"
+            })
+            : new TechnicalStepResult<LoaderCustomerIn>.Failure(new TechnicalFailure("The customer directory is unavailable"));
+        return Task.FromResult((result, context));
     }
 }
 

@@ -6,7 +6,9 @@ using Intropy.Contracts.IdempotencyService;
 using Intropy.Framework.Blocks.Extractor;
 using Intropy.Framework.Blocks.Extractor.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Configuration;
+using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -369,6 +371,107 @@ public class ExtractorTests
                     new BusinessIncidentData { Description = "No route for the customer" }, Retriable: false);
             return Task.FromResult<(BusinessStepResult<CustomerIn>, Context)>((result, context));
         }
+    }
+
+    [Fact]
+    public async Task Execute_WhenATechnicalExtractStepFails_IsATechnicalFailureAndNoIncidentIsRouted()
+    {
+        // Arrange - the route service is down: an outage of our own, not a problem with the data
+        var steps = new List<string>();
+        var pipeline = BuildWithExtractors(steps, new RouteService(steps, "routing", available: false));
+
+        // Act
+        var (result, _) = await pipeline.Execute(System.Text.Encoding.UTF8.GetBytes("1337"), GetInitialContext("1337"));
+
+        // Assert - the validator never runs, nothing is sent and no business incident is routed
+        var failure = Assert.IsType<StepResult<CloudEvent>.TechnicalFailure>(result);
+        Assert.Equal("The route service is unavailable", failure.Value.Description);
+        Assert.Equal(["Extract routing"], steps);
+        await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
+        await _serviceInvocationClient.DidNotReceiveWithAnyArgs().SendAsync(Arg.Any<HttpRequestMessage>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Execute_WhenATechnicalExtractStepThrows_IsATechnicalFailure()
+    {
+        // Arrange
+        var steps = new List<string>();
+        var pipeline = BuildWithExtractors(steps, new ThrowingRouteService());
+
+        // Act
+        var (result, _) = await pipeline.Execute(System.Text.Encoding.UTF8.GetBytes("1337"), GetInitialContext("1337"));
+
+        // Assert
+        var failure = Assert.IsType<StepResult<CloudEvent>.TechnicalFailure>(result);
+        Assert.IsType<HttpRequestException>(failure.Value.Exception);
+        Assert.Equal(["Extract"], failure.Value.ErrorMessageArgs);
+        await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task Execute_RunsBusinessAndTechnicalExtractStepsInTheOrderAdded()
+    {
+        // Arrange
+        var steps = new List<string>();
+        var pipeline = BuildWithExtractors(steps,
+            new RouteLookup(steps, "partner", found: false),
+            new RouteService(steps, "routing", available: true),
+            new RouteLookup(steps, "fallback", found: false));
+
+        // Act
+        var (result, _) = await pipeline.Execute(System.Text.Encoding.UTF8.GetBytes("1337"), GetInitialContext("1337"));
+
+        // Assert - the route the technical step found reaches the validator
+        Assert.Equal(["Extract partner", "Extract routing", "Extract fallback", "Validate"], steps);
+        Assert.IsType<StepResult<CloudEvent>.Success>(result);
+    }
+
+    private Extractor<CustomerIn, CustomerOut, Context> BuildWithExtractors(List<string> steps,
+        params IExtractStep<CustomerIn, Context>[] extractors)
+    {
+        var builder = ExtractorBuilder<CustomerIn, CustomerOut, Context>.Create("Test", _serviceCollection.BuildServiceProvider())
+            .WithDeserializer(new CustomerDeserializer())
+            .WithValidator(new RequiresRouteValidator(steps))
+            .WithTransformer(new CustomerTransformer())
+            .WithSerializer(new CustomerSerializer())
+            .WithDaprServiceInvoker(
+                appId: "reconciler",
+                source: new Uri("urn:test:crm"),
+                type: "com.test.customer.extracted",
+                httpClientFactory: _ => _serviceInvocationClient)
+            .WithBusinessIncidents(context => context.Metadata[ContextKeyCustomerId],
+                context => context.Metadata[ContextKeyCustomerId]);
+        foreach (var extractor in extractors)
+            builder.WithExtractor(extractor);
+        return builder.Build();
+    }
+
+    /// <summary>Looks up a route in a service we run ourselves: when it is down, that is ours to fix.</summary>
+    private sealed class RouteService(List<string> steps, string name, bool available)
+        : TechnicalExtractStep<CustomerIn, Context>
+    {
+        public override Task<(TechnicalStepResult<CustomerIn> Result, Context Context)> ExecuteAsync(
+            CustomerIn input, Context context, CancellationToken ct)
+        {
+            steps.Add($"Extract {name}");
+            if (!available)
+                return Task.FromResult<(TechnicalStepResult<CustomerIn>, Context)>(
+                    (new TechnicalStepResult<CustomerIn>.Failure(new TechnicalFailure("The route service is unavailable")),
+                        context));
+            input.Enrichments.Add($"route:{name}");
+            return Task.FromResult<(TechnicalStepResult<CustomerIn>, Context)>(
+                (new TechnicalStepResult<CustomerIn>.Success(input), context));
+        }
+    }
+
+    /// <summary>A route service call that fails with an exception the step does not catch.</summary>
+    private sealed class ThrowingRouteService : TechnicalExtractStep<CustomerIn, Context>
+    {
+        public override Task<(TechnicalStepResult<CustomerIn> Result, Context Context)> ExecuteAsync(
+            CustomerIn input, Context context, CancellationToken ct) =>
+            throw new HttpRequestException("Service unavailable", null, HttpStatusCode.ServiceUnavailable);
     }
 
     private static Context GetInitialContext(string customerId)

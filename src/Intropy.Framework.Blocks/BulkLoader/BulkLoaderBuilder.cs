@@ -33,7 +33,7 @@ public class BulkLoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
     private readonly ILogger _logger;
 
     private DeserializeStep<TInput, TCtx>? _deserializer;
-    private readonly List<(ExtractStep<TInput, TCtx>? PerMessage, BatchExtractStep<TInput, TCtx>? Batch)> _extractors = [];
+    private readonly List<(IExtractStep<TInput, TCtx>? PerMessage, BatchExtractStep<TInput, TCtx>? Batch)> _extractors = [];
     private ValidateStep<TInput, TCtx>? _validator;
     private TransformStep<TInput, TOutput, TCtx>? _transformer;
     private SendStep<TOutput, TCtx>? _sender;
@@ -95,7 +95,7 @@ public class BulkLoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
 
     /// <summary>Adds an extractor to the pipeline. Multiple extractors can be added and run in
     /// order, per message.</summary>
-    public BulkLoaderBuilder<TInput, TOutput, TCtx> WithExtractor(ExtractStep<TInput, TCtx> extractor)
+    public BulkLoaderBuilder<TInput, TOutput, TCtx> WithExtractor(IExtractStep<TInput, TCtx> extractor)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         _extractors.Add((extractor, null));
@@ -104,7 +104,7 @@ public class BulkLoaderBuilder<TInput, TOutput, TCtx> where TCtx : Context
 
     /// <summary>Adds an extractor resolved from the service provider to the pipeline.</summary>
     public BulkLoaderBuilder<TInput, TOutput, TCtx> WithExtractor<TStep>()
-        where TStep : ExtractStep<TInput, TCtx>
+        where TStep : class, IExtractStep<TInput, TCtx>
         => WithExtractor(StepFromServices.Resolve<TStep>(_serviceProvider));
 
     /// <summary>Adds an extractor that runs once for the whole batch instead of once per message,

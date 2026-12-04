@@ -161,6 +161,34 @@ public class GatewayComponentTests
     }
 
     [Fact]
+    public async Task Post_WhenATechnicalExtractStepsServiceIsDown_AnswersUnavailable_WithNoIncident()
+    {
+        await using var host = new GatewayTestHost<TechnicalLookupGateway>();
+
+        using var response = await host.PostAsync(
+            """{"orderId":"DOWN-1","orderDate":"2026-01-15T09:30:00+00:00","lines":0}""");
+
+        // The outage is the system's own: the caller is asked to resend, and no business incident
+        // is raised about the order.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.Equal(0, host.Topic.Count);
+        Assert.Empty(host.Incidents.Incidents);
+    }
+
+    [Fact]
+    public async Task Post_WithATechnicalAndABusinessExtractStep_RunsBoth()
+    {
+        await using var host = new GatewayTestHost<TechnicalLookupGateway>();
+
+        using var response = await host.PostAsync(
+            """{"orderId":"KNOWN-1","orderDate":"2026-01-15T09:30:00+00:00","lines":0}""");
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(1, host.Topic.Count);
+    }
+
+    [Fact]
     public async Task Post_WithTheComponentsContext_RunsTheStepsAndRulesOnIt()
     {
         await using var host = new GatewayTestHost<TenantGateway>();
