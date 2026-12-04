@@ -72,6 +72,15 @@ the host is disposed.
 
 A failed sidecar shutdown is logged but never changes the exit code — the job's outcome stands.
 
+### Waiting for the sidecar
+
+The runner waits up to `JobOptions.SidecarTimeout` (default 60 seconds) for the Dapr sidecar before
+it runs the job, and exits with code 2 if the sidecar is not available by then. The sidecar is
+available once it has initialised all its components, so a slow component (a login to a remote
+server, a token exchange) on a busy node counts against this wait. A deployment sets it in whole
+seconds with `INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS`; a value set in code wins, and anything but a
+positive whole number fails at startup. Keep it well below the Job's `activeDeadlineSeconds`.
+
 ### Sidecar shutdown and the restart policy
 
 `JobOptions.SidecarShutdown` decides when the runner shuts the sidecar down. Set it to match how the

@@ -13,10 +13,13 @@ public class JobOptions
     public string JobName { get; set; } = "";
 
     /// <summary>
-    /// The maximum time to wait for the Dapr sidecar to become available.
+    /// The maximum time to wait for the Dapr sidecar to become available. The sidecar is available
+    /// once it has initialised all its components, which on a busy node can take well over 30
+    /// seconds. The deployment sets it, in whole seconds, with the
+    /// <c>INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS</c> environment variable; a value set in code wins.
     /// </summary>
-    /// <value>Default: 30 seconds</value>
-    public TimeSpan SidecarTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    /// <value>Default: 60 seconds</value>
+    public TimeSpan SidecarTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// The maximum time to wait for the Dapr sidecar to shut down.
@@ -35,6 +38,22 @@ public class JobOptions
     public SidecarShutdown SidecarShutdown { get; set; } = SidecarShutdown.Always;
 
     internal const string SidecarShutdownEnvironmentVariable = "INTROPY_JOB_SIDECAR_SHUTDOWN";
+
+    internal const string SidecarTimeoutEnvironmentVariable = "INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS";
+
+    /// <summary>Parses the deployment's <c>INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS</c>; unset or empty
+    /// is null. Anything but a positive whole number of seconds fails, so a typo cannot silently
+    /// keep the default.</summary>
+    internal static TimeSpan? ParseSidecarTimeout(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0)
+            return TimeSpan.FromSeconds(seconds);
+        throw new InvalidOperationException(
+            $"{SidecarTimeoutEnvironmentVariable} is '{value}'; expected a positive whole number of seconds.");
+    }
 
     /// <summary>Parses the deployment's <c>INTROPY_JOB_SIDECAR_SHUTDOWN</c>; unset or empty is
     /// null. Anything but a member name fails, so a typo cannot silently keep the default.</summary>

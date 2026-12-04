@@ -37,6 +37,9 @@ public static class JobServiceCollectionExtensions
         if (JobOptions.ParseSidecarShutdown(
                 Environment.GetEnvironmentVariable(JobOptions.SidecarShutdownEnvironmentVariable)) is { } shutdown)
             options.SidecarShutdown = shutdown;
+        if (JobOptions.ParseSidecarTimeout(
+                Environment.GetEnvironmentVariable(JobOptions.SidecarTimeoutEnvironmentVariable)) is { } timeout)
+            options.SidecarTimeout = timeout;
         configureOptions?.Invoke(options);
 
         // The component name is only known once the provider is built (FrameworkOptions is

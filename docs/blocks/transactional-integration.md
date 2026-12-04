@@ -80,7 +80,7 @@ builder.Services.AddTransactionalIntegration(opts =>
 }, job =>
 {
     job.JobName = "order-processor";         // default: the component name (the trace activity name)
-    job.SidecarTimeout = TimeSpan.FromSeconds(30);   // default: 30 seconds
+    job.SidecarTimeout = TimeSpan.FromSeconds(60);   // default: 60 seconds, or INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS
 });
 ```
 
