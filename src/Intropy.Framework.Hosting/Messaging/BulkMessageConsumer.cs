@@ -166,6 +166,7 @@ internal sealed class BulkMessageConsumer : IDisposable
                 var errorType = acknowledged ? null : outcome.ErrorType;
                 statuses[entryIds[i]] = acknowledged ? Status.Success : Status.Retry;
                 MessageActivity.Complete(spans[i], outcome, route?.Name, errorType);
+                MessageActivity.Settle(spans[i], messages[i], outcome, acknowledged);
                 if (ran)
                     Log(messages[i], route?.Name, outcome);
 

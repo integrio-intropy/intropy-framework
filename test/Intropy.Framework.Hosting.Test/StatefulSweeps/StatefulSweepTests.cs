@@ -1,6 +1,7 @@
 using Intropy.Framework.Testing.StatefulSweeps;
 using Intropy.Framework.Adapters.File;
 using NSubstitute;
+using System.Diagnostics;
 using System.Text;
 using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Hosting.FileSweeps;
@@ -42,6 +43,32 @@ public class StatefulSweepTests
         Assert.DoesNotContain(SourceContextKeys.IdempotencyKey, item.Metadata.Keys);
         Assert.Equal(CursorRange.All, Assert.Single(source.Ranges));
         Assert.Empty(store.Saves);
+    }
+
+    [Fact]
+    public async Task APolledRow_GetsACompletionSpanOfKindRow_OnceItIsCompleted()
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var source = new FakeSource(cursor: null) { Reads = { PolledResult.Page([new PolledItem(Bytes("[1]"))], null) } };
+        ActivitySpanId itemSpan = default;
+
+        await Sweep(source, new InMemoryCursorStore()).SweepAsync((_, _) =>
+        {
+            itemSpan = Activity.Current!.SpanId; // the item's own span is current while it is handled
+            return Task.FromResult(SweepOutcome.Consumed);
+        }, CancellationToken.None);
+
+        Activity settled;
+        lock (stopped) settled = stopped.Single(a => a.DisplayName == "Item.Settled" && a.ParentSpanId == itemSpan);
+        Assert.Equal("row", settled.GetTagItem("intropy.item.kind"));
+        Assert.Equal("completed", settled.GetTagItem("intropy.item.outcome"));
     }
 
     [Fact]

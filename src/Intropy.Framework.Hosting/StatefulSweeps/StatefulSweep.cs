@@ -290,6 +290,9 @@ internal sealed class StatefulSweep : SourceSweep<StatefulSweep.Entry, StatefulS
         internal Entry Entry { get; } = entry;
 
         /// <inheritdoc />
+        internal override string Kind => ItemSettlement.Kinds.Row;
+
+        /// <inheritdoc />
         public override IReadOnlyDictionary<string, string> Metadata => Entry.Metadata;
 
         /// <inheritdoc />

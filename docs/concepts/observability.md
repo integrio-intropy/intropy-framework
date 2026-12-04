@@ -163,6 +163,29 @@ status. Each consumer span links to the job span of the run that consumed it. Th
 tagged with the run's message counts: `intropy.messages.processed`, `intropy.messages.failed` (left
 for redelivery) and `intropy.messages.skipped` (duplicates).
 
+### Completion span
+
+When the host completes a unit of work, it writes one `Item.Settled` span. The name is the same whatever the component is or how it's configured (archive, incident routing), so a monitoring tool's completion rule can wait for `Item.Settled` instead of a component-specific span such as `Step.Send`. A unit is one of these:
+
+- a consumed message
+- a swept file or polled row
+- a gateway request
+
+The span is written by the same rule that completes the unit. A unit gets no completion span if it isn't completed: left for redelivery, left for the next run, interrupted, or answered `503`. It stays open until a completion rule times out.
+
+| Unit (`intropy.item.kind`) | Completed when | `intropy.item.outcome` |
+|---|---|---|
+| `message` | acknowledged (`SUCCESS`) | `completed`; `rejected` when a business incident was routed for it; `duplicate`; `unrouted` when the loader drops unrouted messages |
+| `file`, `row` | completed in its source (deleted, archived, cursor committed) | `completed`, `rejected` or `duplicate` |
+| `request` | answered for good | `completed` (`202`), `duplicate` (`200`), or `rejected` (`422`, or `413` for a body over the limit) |
+
+- **Parent:** the span is a child of the unit's own root span: the consumer `process {topic}` span, the swept item's `process {port}` span, or the gateway request's span. That root span always exists, even for an unrouted message, which has no pipeline span.
+- **Status:** always `Ok`. A business rejection is completed, because it is acknowledged and routed to the incident service, and business incidents stay out of error alerting.
+- **Attempt:** a message's completion span also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. It is the message's `retrycount` extension plus one.
+- **Cancelled results:** a pipeline that ends `Cancelled` counts as a `duplicate`. That is how the idempotency check ends a duplicate, so a step of your own that cancels on purpose is reported the same way.
+
+An extractor and the loaders that consume its events share a trace, because the trace context travels with the event. So one trace can hold several completion spans, one per service. Scope a completion rule to the service whose completion it waits for: the extractor's own service for "the extractor is done", and the loader's service for "the whole flow is done".
+
 ### Bulk loader traces
 
 A Bulk Loader processes many messages in one batch, but traces each message the way a

@@ -92,6 +92,33 @@ internal static class MessageActivity
         }
     }
 
+    /// <summary>Writes the message's completion span (<see cref="ItemSettlement"/>) under its
+    /// consumer span, when it was acknowledged as completed: processed, a duplicate, or unrouted and
+    /// dropped. A probe is the framework's own and gets none.</summary>
+    /// <param name="activity">The message's consumer span.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="outcome">How it ended.</param>
+    /// <param name="acknowledged">Whether the consumer acknowledges it.</param>
+    internal static void Settle(Activity? activity, IncomingMessage message, PipelineOutcome outcome, bool acknowledged)
+    {
+        if (!acknowledged)
+            return;
+
+        var settled = outcome.Outcome switch
+        {
+            MessageOutcome.Processed when outcome.Rejected => ItemSettlement.Outcomes.Rejected,
+            MessageOutcome.Processed => ItemSettlement.Outcomes.Completed,
+            MessageOutcome.Skipped => ItemSettlement.Outcomes.Duplicate,
+            MessageOutcome.Unrouted => ItemSettlement.Outcomes.Unrouted,
+            _ => null
+        };
+        if (settled is null)
+            return;
+
+        var attempt = TryGetRetryCount(message.Extensions, out var retryCount) ? retryCount + 1 : 1;
+        ItemSettlement.Record(activity, ItemSettlement.Kinds.Message, settled, attempt);
+    }
+
     /// <summary>Parses a W3C trace context, as propagated in a CloudEvent's extensions or a call's
     /// metadata.</summary>
     internal static bool TryParseTraceContext(string? traceParent, string? traceState, out ActivityContext context)

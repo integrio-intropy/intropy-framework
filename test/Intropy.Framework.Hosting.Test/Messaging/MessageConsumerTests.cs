@@ -469,6 +469,85 @@ public class MessageConsumerTests
         Assert.Equal(outcomeName, duration.Tags["intropy.message.outcome"]);
     }
 
+    // The completion span: one Item.Settled under the consumer span when the message is
+    // acknowledged as completed, and none when it is left for redelivery.
+
+    [Theory]
+    [InlineData(nameof(MessageOutcome.Processed), false, "completed")]
+    [InlineData(nameof(MessageOutcome.Processed), true, "rejected")]
+    [InlineData(nameof(MessageOutcome.Skipped), false, "duplicate")]
+    [InlineData(nameof(MessageOutcome.Unrouted), false, "unrouted")]
+    public async Task HandleAsync_WritesTheCompletionSpan_UnderTheConsumerSpan_WhenTheMessageIsCompleted(
+        string outcome, bool rejected, string expected)
+    {
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var id = $"msg-settled-{Guid.NewGuid()}";
+        using var consumer = Consumer((_, _, _, _) => Task.FromResult(new HandledMessage(
+            new PipelineOutcome(System.Enum.Parse<MessageOutcome>(outcome), Rejected: rejected))),
+            acknowledgeUnrouted: true);
+
+        var response = await consumer.HandleAsync(Request(id), CancellationToken.None);
+
+        Assert.Equal(Status.Success, response.Status);
+        var process = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == id);
+        var settled = Assert.Single(stopped(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == process.SpanId);
+        Assert.Equal(process.TraceId, settled.TraceId);
+        Assert.Equal(expected, settled.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("message", settled.GetTagItem("intropy.item.kind"));
+        Assert.Equal(1L, settled.GetTagItem("intropy.item.attempt"));
+        Assert.Equal(ActivityStatusCode.Ok, settled.Status);
+    }
+
+    [Theory]
+    [InlineData(nameof(MessageOutcome.Failed))]
+    [InlineData(nameof(MessageOutcome.Interrupted))]
+    [InlineData(nameof(MessageOutcome.Unrouted))]
+    [InlineData(nameof(MessageOutcome.Probe))]
+    public async Task HandleAsync_WritesNoCompletionSpan_WhenTheMessageIsNotCompleted(string outcome)
+    {
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var id = $"msg-open-{Guid.NewGuid()}";
+        // Unrouted messages are left for the dead-letter queue here; a probe is the framework's own.
+        using var consumer = Consumer(Returns(System.Enum.Parse<MessageOutcome>(outcome), "an_error"));
+
+        await consumer.HandleAsync(Request(id), CancellationToken.None);
+
+        var process = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == id);
+        Assert.DoesNotContain(stopped(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == process.SpanId);
+    }
+
+    [Fact]
+    public async Task HandleAsync_CountsTheAttemptFromTheMessagesRetryCount()
+    {
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var id = $"msg-retried-{Guid.NewGuid()}";
+        using var consumer = Consumer(Returns(MessageOutcome.Processed));
+
+        await consumer.HandleAsync(Request(id, extensions: new Dictionary<string, string> { ["retrycount"] = "2" }),
+            CancellationToken.None);
+
+        var process = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == id);
+        var settled = Assert.Single(stopped(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == process.SpanId);
+        Assert.Equal(3L, settled.GetTagItem("intropy.item.attempt"));
+    }
+
+    [Fact]
+    public void From_ARoutedIncident_IsProcessedAndRejected()
+    {
+        var outcome = PipelineOutcome.From<byte[]>(
+            new Intropy.Framework.Core.Pipeline.Abstractions.Results.StepResult<byte[]>.RoutedIncident([], "Unknown customer"),
+            CancellationToken.None);
+
+        Assert.Equal(MessageOutcome.Processed, outcome.Outcome);
+        Assert.True(outcome.Rejected);
+        Assert.False(PipelineOutcome.From<byte[]>(
+            new Intropy.Framework.Core.Pipeline.Abstractions.Results.StepResult<byte[]>.Success([]),
+            CancellationToken.None).Rejected);
+    }
+
     private static ActivityListener Listen(ActivitySource? testSource = null)
     {
         var listener = new ActivityListener

@@ -8,11 +8,14 @@ namespace Intropy.Framework.Hosting.Messaging;
 /// and <see cref="MessageOutcome.Unrouted"/>.</param>
 /// <param name="Description">A description of the failure.</param>
 /// <param name="Exception">The exception that failed the message, if one did; recorded on its span.</param>
+/// <param name="Rejected">Whether a <see cref="MessageOutcome.Processed"/> message was rejected on
+/// business grounds: a business incident was routed for it instead of loading it.</param>
 internal readonly record struct PipelineOutcome(
     MessageOutcome Outcome,
     string? ErrorType = null,
     string? Description = null,
-    Exception? Exception = null)
+    Exception? Exception = null,
+    bool Rejected = false)
 {
     /// <summary>The <c>error.type</c> of a message whose processing was cancelled or aborted without
     /// the host stopping. The <see cref="MessageConsumer"/> refines it to <see cref="Timeout"/> or
@@ -48,6 +51,9 @@ internal readonly record struct PipelineOutcome(
     /// example the processing timeout).</summary>
     internal static PipelineOutcome From<T>(StepResult<T> result, CancellationToken interrupt) => result switch
     {
+        // A routed incident also ends as a success; the result's subtype tells them apart.
+        StepResult<T>.RoutedIncident routed => new PipelineOutcome(MessageOutcome.Processed,
+            Description: routed.Description, Rejected: true),
         StepResult<T>.Success => new PipelineOutcome(MessageOutcome.Processed),
         StepResult<T>.Cancelled => new PipelineOutcome(MessageOutcome.Skipped),
         StepResult<T>.Aborted when interrupt.IsCancellationRequested => new PipelineOutcome(MessageOutcome.Interrupted),

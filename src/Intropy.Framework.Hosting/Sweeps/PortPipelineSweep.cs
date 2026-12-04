@@ -93,6 +93,12 @@ internal abstract class PortPipelineSweep<TPipeline, TResult, TCtx>(
         switch (result)
         {
             // Success covers both a handled item and a successfully routed business incident.
+            case StepResult<TResult>.RoutedIncident routed:
+                _logger.LogInformation(
+                    "Source item {SourceItem} raised a business incident ({Description}); it was routed, so the item is completed",
+                    item.Id, routed.Description);
+                item.IncidentRouted = true;
+                return SweepOutcome.Consumed;
             case StepResult<TResult>.Success:
                 _logger.LogInformation("Handled source item {SourceItem} from {SourcePort}", item.Id, item.Port);
                 return SweepOutcome.Consumed;
@@ -100,6 +106,7 @@ internal abstract class PortPipelineSweep<TPipeline, TResult, TCtx>(
                 _logger.LogInformation(
                     "Source item {SourceItem} raised a business incident ({Description}); it was routed, so the item is completed",
                     item.Id, businessFailure.Value.Description);
+                item.IncidentRouted = true;
                 return SweepOutcome.Consumed;
             case StepResult<TResult>.Cancelled:
                 _logger.LogInformation("Skipping {SourceItem} as a duplicate (idempotency check)", item.Id);

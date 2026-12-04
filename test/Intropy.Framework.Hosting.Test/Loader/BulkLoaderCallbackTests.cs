@@ -195,7 +195,9 @@ public class BulkLoaderCallbackTests
             Assert.Equal(LoaderHost.Created, process.GetTagItem("intropy.loader.route"));
             var pipeline = Assert.Single(trace, s => s.DisplayName == CreatedPipeline);
             Assert.Equal(process.SpanId, pipeline.ParentSpanId);
-            Assert.All(trace.Where(s => s != process && s != pipeline),
+            var settled = Assert.Single(trace, s => s.DisplayName == "Item.Settled");
+            Assert.Equal(process.SpanId, settled.ParentSpanId);
+            Assert.All(trace.Where(s => s != process && s != pipeline && s != settled),
                 s => Assert.Equal(pipeline.SpanId, s.ParentSpanId));
             Assert.Contains(trace, s => s.DisplayName == "Step.BulkSend");
             Assert.Contains(trace, s => s.DisplayName.StartsWith("Finalizer.", StringComparison.Ordinal));
