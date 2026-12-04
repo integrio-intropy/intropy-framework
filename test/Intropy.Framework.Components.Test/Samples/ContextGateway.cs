@@ -27,8 +27,8 @@ public sealed class TenantGateway : GatewayComponent
         .Publishes<OrderPlaced>(pipeline => pipeline
             .Steps(steps => steps
                 .Deserialize<TenantDeserializer>()
-                .Validate<TenantValidator>()
                 .Extract<TenantLookup>()
+                .Validate<TenantValidator>()
                 .Transform<TenantTransformer>())
             .Idempotency(key: (order, context) => $"{context.Tenant}/{order.OrderId}", at: (order, _) => order.OrderDate)
             .OutputEvent(o => o.OrderId, o => o.OrderDate));

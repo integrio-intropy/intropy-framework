@@ -94,23 +94,28 @@ return await ComponentHost.RunAsync<OrderGateway>(args);
 ```
 
 Each endpoint's pipeline names its steps — the classes the component writes — by their role, in
-the order they run: the class that deserializes its input, the one that validates it, any that
-enrich it, and the one that transforms it to the payload.
+the order they run: the class that deserializes its input, any that enrich it, the one that
+validates it, and the one that transforms it to the payload.
 
 ```csharp
 .Steps(steps => steps
     .Deserialize<OrderDeserializer>()
-    .Validate<OrderValidator>()
     .Extract<CustomerLookup>()     // optional, repeatable: ExtractStep<TIn, Context>
     .Extract<PriceLookup>()
+    .Validate<OrderValidator>()
     .Transform<OrderTransformer>())
 ```
 
 Each call offers only the steps that may come next, so a declaration that compiles is complete and
-in order. Extract steps enrich the validated input and run in the order declared, after the
-validator and before the idempotency check: the idempotency key may read what they add, and they
-run for duplicates too. The pipeline's rules — `Idempotency`, `OutputEvent`, `Incidents` —
-configure the steps the framework owns, which are not declared here.
+in order. Extract steps enrich the deserialized input and run in the order declared, before the
+validator, so it can check what they looked up. The idempotency check runs after the validator: the
+idempotency key may read what the extract steps add, and they run for duplicates too. The
+pipeline's rules — `Idempotency`, `OutputEvent`, `Incidents` — configure the steps the framework
+owns, which are not declared here.
+
+> **Migrating from 2.1.0-beta.18 or earlier:** `Validate` used to come before the `Extract` steps.
+> A declaration in that order no longer compiles; move the `Extract<…>()` calls up, between
+> `Deserialize` and `Validate`. The validator then sees what the extract steps added.
 
 The steps resolve from DI in the item's own scope, so a constructor may take services; each is
 registered as a transient service of itself, unless the component already registered that class.
@@ -159,8 +164,8 @@ protected override void Inputs(GatewayInputs inputs) => inputs
     .Publishes<OrderPlaced>(pipeline => pipeline
         .Steps(steps => steps
             .Deserialize<OrderDeserializer>()      // DeserializeStep<OrderRequest, OrderContext>
-            .Validate<OrderValidator>()
             .Extract<CustomerLookup>()
+            .Validate<OrderValidator>()
             .Transform<OrderTransformer>())
         .Idempotency(key: (order, context) => order.OrderId, at: (order, _) => order.OrderDate)
         .OutputEvent(subject: order => order.OrderId, at: order => order.OrderDate));
@@ -205,7 +210,7 @@ while another does not.
 | `.WithContext(factory)`, between `Accepts` and `Publishes` | no | The pipeline runs on `Context` |
 | `.Publishes<TPayload>(pipeline => …)` | yes, the same type on every endpoint | — |
 | pipeline `.Steps(steps => steps.Deserialize<…>().Validate<…>().Transform<…>())` | yes | — |
-| steps `.Extract<TStep>()`, between `Validate` and `Transform` | no, repeatable | No extract steps |
+| steps `.Extract<TStep>()`, between `Deserialize` and `Validate` | no, repeatable | No extract steps |
 | pipeline `.Idempotency(key, at)` or `.NoIdempotency()` | yes, one of the two | — |
 | pipeline `.OutputEvent(subject, at)` | yes | — |
 | pipeline `.Incidents(rule)` | no | `IncidentRule.ByBusinessIdOrRequest`: the business id once a step sets `BusinessIncidentContextKeys.BusinessId` (identity and subject), else the request id (subject `request:<id>`) |

@@ -7,8 +7,8 @@
 ```mermaid
 graph LR
     A[byte input] --> B[Deserialize]
-    B --> C[Validate]
-    C --> D["Extract(s)"]
+    B --> C["Extract(s)"]
+    C --> D[Validate]
     D --> E["Idempotency Check (optional)"]
     E --> F[Transform]
     F --> G[Serialize]
@@ -33,14 +33,22 @@ The output is always a `CloudEvent`, which makes the Extractor well suited for p
 The pipeline executes in this order:
 
 1. **Deserialize** (`ReadOnlyMemory<byte> → TInput`) — Parse the raw bytes into a typed object. Nothing decodes them first, so this step owns the encoding
-2. **Validate** (`TInput → TInput`) — Validate the parsed object
-3. **Extract** (`TInput → TInput`) — Enrich with additional data (optional, multiple allowed)
+2. **Extract** (`TInput → TInput`) — Enrich with additional data (optional, multiple allowed)
+3. **Validate** (`TInput → TInput`) — Validate the object, including what the extract steps added
 4. **Idempotency Check** (`TInput → TInput`) — Check if this data was already processed (optional, configured with `WithIdempotency`)
 5. **Transform** (`TInput → TOutput`) — Convert to the output model
 6. **Serialize** (`TOutput → CloudEvent`) — Create a CloudEvent from the output
 7. **Send** (`CloudEvent → CloudEvent`) — Publish the CloudEvent to a destination
 8. **Idempotency Record** — Record that this data was processed (optional, configured with `WithIdempotency`)
 9. **Business Incident Route** — Route any business incidents (finalizer)
+
+The order is fixed: the builder runs the steps in this order whatever order its `With…` calls are made in. It is the same order as the Loader's and a Transactional Integration's send pipeline: the extract steps look data up, and the validator decides whether the result is valid. A lookup that finds nothing should return its input unchanged (or mark what is missing) and leave the business failure to the validator.
+
+!!! danger "Migrating: Validate now runs after Extract"
+    Before 2.1.0-beta.19 the Extractor ran Validate before the extract steps. A validator that
+    relied on running first, on input the extract steps had not seen yet, now sees their output.
+    A check that was moved into an extract step because the validator ran too early can move back
+    into the validator.
 
 Each pipeline execution creates a detached OpenTelemetry trace (a new root span linked to the parent) via `PipelineTracing.ExecuteWithTracing`. `WithDaprTopicPublisher` publishes under a `send {topic}` producer span and puts that span's W3C trace context on the CloudEvent (`traceparent`, `tracestate`), so the consumer can continue the extractor's trace.
 

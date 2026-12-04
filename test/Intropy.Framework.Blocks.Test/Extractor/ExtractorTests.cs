@@ -279,6 +279,98 @@ public class ExtractorTests
         Assert.IsType<StepResult<CloudEvent>.Success>(result);
     }
 
+    [Fact]
+    public async Task Execute_RunsExtractStepsBeforeTheValidator_WhateverOrderTheBuilderCallsAreMadeIn()
+    {
+        // Arrange - the validator is configured before the extract steps
+        var steps = new List<string>();
+        var pipeline = ExtractorBuilder<CustomerIn, CustomerOut, Context>.Create("Test", _serviceCollection.BuildServiceProvider())
+            .WithDeserializer(new CustomerDeserializer())
+            .WithValidator(new RequiresRouteValidator(steps))
+            .WithExtractor(new RouteLookup(steps, "first", found: true))
+            .WithExtractor(new RouteLookup(steps, "second", found: true))
+            .WithTransformer(new CustomerTransformer())
+            .WithSerializer(new CustomerSerializer())
+            .WithDaprServiceInvoker(
+                appId: "reconciler",
+                source: new Uri("urn:test:crm"),
+                type: "com.test.customer.extracted",
+                httpClientFactory: _ => _serviceInvocationClient)
+            .WithBusinessIncidents(context => context.Metadata[ContextKeyCustomerId],
+                context => context.Metadata[ContextKeyCustomerId])
+            .Build();
+
+        // Act
+        var (result, _) = await pipeline.Execute(System.Text.Encoding.UTF8.GetBytes("1337"), GetInitialContext("1337"));
+
+        // Assert
+        Assert.Equal(["Extract first", "Extract second", "Validate"], steps);
+        Assert.IsType<StepResult<CloudEvent>.Success>(result);
+    }
+
+    [Fact]
+    public async Task Execute_WhenALookupFindsNothing_TheValidatorRoutesTheIncident()
+    {
+        // Arrange - the lookup succeeds but adds nothing; the validator decides that is an error
+        var steps = new List<string>();
+        _businessIncidentServiceClient.Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
+                Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>())
+            .ReturnsForAnyArgs(Task.CompletedTask);
+        var pipeline = ExtractorBuilder<CustomerIn, CustomerOut, Context>.Create("Test", _serviceCollection.BuildServiceProvider())
+            .WithDeserializer(new CustomerDeserializer())
+            .WithExtractor(new RouteLookup(steps, "partner", found: false))
+            .WithValidator(new RequiresRouteValidator(steps))
+            .WithTransformer(new CustomerTransformer())
+            .WithSerializer(new CustomerSerializer())
+            .WithDaprServiceInvoker(
+                appId: "reconciler",
+                source: new Uri("urn:test:crm"),
+                type: "com.test.customer.extracted",
+                httpClientFactory: _ => _serviceInvocationClient)
+            .WithBusinessIncidents(context => context.Metadata[ContextKeyCustomerId],
+                context => context.Metadata[ContextKeyCustomerId])
+            .Build();
+
+        // Act
+        var (result, _) = await pipeline.Execute(System.Text.Encoding.UTF8.GetBytes("1337"), GetInitialContext("1337"));
+
+        // Assert
+        Assert.Equal(["Extract partner", "Validate"], steps);
+        await _businessIncidentServiceClient.Received(1).Trigger(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Is<BusinessIncidentData>(incident => incident.Description == "No route for the customer"),
+            Arg.Any<string?>());
+        Assert.IsType<StepResult<CloudEvent>.RoutedIncident>(result);
+    }
+
+    /// <summary>Looks up a route and adds it to the input's enrichments, if one is found.</summary>
+    private sealed class RouteLookup(List<string> steps, string name, bool found) : ExtractStep<CustomerIn, Context>
+    {
+        public override Task<(BusinessStepResult<CustomerIn> Result, Context Context)> ExecuteAsync(
+            CustomerIn input, Context context, CancellationToken ct)
+        {
+            steps.Add($"Extract {name}");
+            if (found)
+                input.Enrichments.Add($"route:{name}");
+            return Task.FromResult<(BusinessStepResult<CustomerIn>, Context)>(
+                (new BusinessStepResult<CustomerIn>.Success(input), context));
+        }
+    }
+
+    /// <summary>Fails an input that no lookup found a route for.</summary>
+    private sealed class RequiresRouteValidator(List<string> steps) : ValidateStep<CustomerIn, Context>
+    {
+        public override Task<(BusinessStepResult<CustomerIn> Result, Context Context)> ExecuteAsync(
+            CustomerIn input, Context context, CancellationToken ct)
+        {
+            steps.Add("Validate");
+            BusinessStepResult<CustomerIn> result = input.Enrichments.Any(e => e.StartsWith("route:", StringComparison.Ordinal))
+                ? new BusinessStepResult<CustomerIn>.Success(input)
+                : new BusinessStepResult<CustomerIn>.Failure(
+                    new BusinessIncidentData { Description = "No route for the customer" }, Retriable: false);
+            return Task.FromResult<(BusinessStepResult<CustomerIn>, Context)>((result, context));
+        }
+    }
+
     private static Context GetInitialContext(string customerId)
     {
         var metadata = new Dictionary<string, string> { { ContextKeyCustomerId, customerId } };
