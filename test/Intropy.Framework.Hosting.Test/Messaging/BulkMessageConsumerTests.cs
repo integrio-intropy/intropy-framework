@@ -252,6 +252,41 @@ public class BulkMessageConsumerTests
         }
     }
 
+    [Fact]
+    public async Task HandleAsync_WritesACompletionSpanForEachCompletedMessage_UnderItsOwnSpan()
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var run = Guid.NewGuid().ToString("N");
+        using var consumer = Consumer(Route(EventType, index => index switch
+        {
+            0 => MessageOutcome.Processed,
+            1 => MessageOutcome.Failed,
+            _ => MessageOutcome.Skipped
+        }));
+
+        await consumer.HandleAsync(Batch($"{run}-a", $"{run}-b", $"{run}-c"), CancellationToken.None);
+
+        List<Activity> spans;
+        lock (stopped) spans = [.. stopped];
+        string? SettledUnder(string entryId)
+        {
+            var process = spans.Single(a => (string?)a.GetTagItem("messaging.message.id") == $"msg-{entryId}");
+            return (string?)spans.SingleOrDefault(a => a.DisplayName == "Item.Settled" && a.ParentSpanId == process.SpanId)
+                ?.GetTagItem("intropy.item.outcome");
+        }
+
+        Assert.Equal("completed", SettledUnder($"{run}-a"));
+        Assert.Null(SettledUnder($"{run}-b")); // left for redelivery
+        Assert.Equal("duplicate", SettledUnder($"{run}-c"));
+    }
+
     private static FakeRoute Route(string eventType, Func<int, MessageOutcome> outcome) => new(eventType, outcome);
 
     private static TopicEventBulkRequest Batch(params string[] entryIds) => Build(entryIds, Topic);

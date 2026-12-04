@@ -221,7 +221,10 @@ public sealed class SweepItemRunner
             switch (outcome)
             {
                 case SweepOutcome.Consumed or SweepOutcome.Duplicate:
-                    return await CompleteAsync(item, outcome, complete, activity);
+                    var completed = await CompleteAsync(item, outcome, complete, activity);
+                    if (completed == outcome)
+                        ItemSettlement.Record(activity, item.Kind, SettledOutcome(item, outcome));
+                    return completed;
                 case SweepOutcome.Aborted when ct.IsCancellationRequested:
                     return SweepOutcome.Aborted;
                 case SweepOutcome.Aborted:
@@ -237,6 +240,13 @@ public sealed class SweepItemRunner
             await DisposeScopeQuietlyAsync(scope, itemId, ct);
         }
     }
+
+    private static string SettledOutcome(SweptItem item, SweepOutcome outcome) => outcome switch
+    {
+        SweepOutcome.Duplicate => ItemSettlement.Outcomes.Duplicate,
+        _ when item.IncidentRouted => ItemSettlement.Outcomes.Rejected,
+        _ => ItemSettlement.Outcomes.Completed
+    };
 
     /// <returns><paramref name="outcome"/> once the item is completed;
     /// <see cref="SweepOutcome.Failed"/> when completion failed and the item stays. The handler

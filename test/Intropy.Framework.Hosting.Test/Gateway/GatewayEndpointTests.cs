@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Dapr.Client;
@@ -53,6 +54,85 @@ public class GatewayEndpointTests
         using var accepted = await client.PostAsync(new Uri("/items", UriKind.Relative), new StringContent(ItemBody));
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
         Assert.Equal(1, topic.Count);
+    }
+
+    [Fact]
+    public async Task Post_WritesTheCompletionSpan_UnderTheRequestSpan_ForAFinalAnswer()
+    {
+        var stopped = CaptureHostingSpans(out var listener);
+        using var _ = listener;
+        var topic = new FakeTopic<Context>();
+        var idempotency = new FakeIdempotencyServiceClient();
+        // The second request is the same item again: the idempotency service says so.
+        idempotency.QueueStatus(
+            new StatusResponse(Intropy.Contracts.IdempotencyService.Action.Proceed, Reason.NoPreviousData),
+            new StatusResponse(Intropy.Contracts.IdempotencyService.Action.Ignore, Reason.SameData));
+        await using var app = await StartAsync(Substitute.For<DaprClient>(), topic, idempotency: idempotency,
+            endpoints: e => e.Endpoint<Item, Item>("items-endpoint", "/items", Pipeline)
+                             .Endpoint<Item, Item>("rejects-endpoint", "/rejects", FailingPipeline));
+        using var client = app.GetTestClient();
+        var run = Guid.NewGuid().ToString("N");
+        var body = $$"""{"Id":"{{run}}"}""";
+
+        using var published = await PostAsync(client, "/items", body, $"{run}-published");
+        using var duplicate = await PostAsync(client, "/items", body, $"{run}-duplicate");
+        using var rejected = await PostAsync(client, "/rejects", body, $"{run}-rejected");
+
+        Assert.Equal(HttpStatusCode.Accepted, published.StatusCode);
+        Assert.Equal(1, topic.Count);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        Assert.Equal("completed", SettledUnder(stopped(), $"{run}-published")?.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("duplicate", SettledUnder(stopped(), $"{run}-duplicate")?.GetTagItem("intropy.item.outcome"));
+        var settled = SettledUnder(stopped(), $"{run}-rejected");
+        Assert.Equal("rejected", settled?.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("request", settled?.GetTagItem("intropy.item.kind"));
+        Assert.Equal(ActivityStatusCode.Ok, settled?.Status);
+    }
+
+    [Fact]
+    public async Task Post_WritesNoCompletionSpan_WhenTheCallerIsAskedToResend()
+    {
+        var stopped = CaptureHostingSpans(out var listener);
+        using var _ = listener;
+        var dapr = Substitute.For<DaprClient>();
+        dapr.WaitForSidecarAsync(Arg.Any<CancellationToken>()).Returns(new TaskCompletionSource().Task);
+        await using var app = await StartAsync(dapr, new FakeTopic<Context>(), configure: options => options.WaitForSidecar = true);
+        using var client = app.GetTestClient();
+        var requestId = $"{Guid.NewGuid():N}-unavailable";
+
+        using var response = await PostAsync(client, "/items", ItemBody, requestId);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Null(SettledUnder(stopped(), requestId));
+    }
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, string body, string requestId)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative))
+        {
+            Content = new StringContent(body)
+        };
+        request.Headers.Add("X-Request-Id", requestId);
+        return await client.SendAsync(request);
+    }
+
+    private static Func<List<Activity>> CaptureHostingSpans(out ActivityListener listener)
+    {
+        var stopped = new List<Activity>();
+        listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        return () => { lock (stopped) return [.. stopped]; };
+    }
+
+    private static Activity? SettledUnder(List<Activity> spans, string requestId)
+    {
+        var request = spans.Single(a => (string?)a.GetTagItem("intropy.gateway.request_id") == requestId);
+        return spans.SingleOrDefault(a => a.DisplayName == "Item.Settled" && a.ParentSpanId == request.SpanId);
     }
 
     [Fact]
@@ -199,7 +279,8 @@ public class GatewayEndpointTests
     private static async Task<WebApplication> StartAsync(DaprClient dapr, FakeTopic<Context> topic,
         IBusinessIncidentServiceClient? incidents = null,
         Action<GatewayOptions>? configure = null,
-        Action<GatewayEndpointDeclarations>? endpoints = null)
+        Action<GatewayEndpointDeclarations>? endpoints = null,
+        FakeIdempotencyServiceClient? idempotency = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -207,7 +288,7 @@ public class GatewayEndpointTests
         services.AddTestIdentity();
         services.AddSingleton(dapr);
         services.AddSingleton<SendStep<Context>>(topic);
-        services.AddSingleton<IIdempotencyServiceClient>(new FakeIdempotencyServiceClient());
+        services.AddSingleton<IIdempotencyServiceClient>(idempotency ?? new FakeIdempotencyServiceClient());
         services.AddSingleton<IBusinessIncidentServiceClient>(incidents ?? new FakeBusinessIncidentServiceClient());
         services.AddGateway(Definition(endpoints: endpoints, configure: options =>
         {

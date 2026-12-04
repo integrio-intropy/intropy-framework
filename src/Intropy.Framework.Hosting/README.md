@@ -224,7 +224,9 @@ services.AddSingleton<IBusinessIncidentServiceClient>(new FakeBusinessIncidentSe
 
 Each file is its own trace: a `process <source port>` root span, linked to the job's span,
 holding the file's read, its pipeline and its completion. It is tagged with the file name and
-its outcome, and marked as an error when the file is kept. Logs written while a file is processed
+its outcome, and marked as an error when the file is kept. Once the file is completed in its source
+it also gets an `Item.Settled` child span, the completion span every unit of work gets
+([Observability: Completion span](https://github.com/integrio-intropy/intropy-framework/blob/main/docs/concepts/observability.md#completion-span)). Logs written while a file is processed
 carry `FileName` and `SourcePort` as a logging scope. Any `Failed` file makes the run exit 1; the kept file is retried on the next run. Host
 cancellation is checked before listing and before each file; in-flight work is always awaited.
 Delivery is at-least-once: a crash after publishing but before the idempotency record means the
@@ -518,6 +520,10 @@ when you compose the web host yourself.
 | Unavailable (not ready, sidecar, pub/sub or platform service down) | `503` + `Retry-After` | Yes |
 | Failed (a technical failure a resend cannot cure) | `500` problem details | No — fix the gateway |
 
+Published, Duplicate, Rejected and Too large answer the request for good, so its span gets an
+`Item.Settled` child span (`intropy.item.kind = request`). Unavailable and Failed don't: the request
+is not completed.
+
 A technical failure is transient only when its exception says so: a gRPC `Unavailable`,
 `DeadlineExceeded`, `ResourceExhausted`, `Aborted`, `Internal` or `Unknown`; an HTTP failure
 without a status or with a `5xx`, `408` or `429`; a timeout, socket or IO error; a Dapr or platform
@@ -532,8 +538,9 @@ also `SourceContextKeys.RequestId` on the context, set before any step runs.
 
 A routed business incident ends the pipeline as a success; the gateway tells it apart from a publish
 by the successful result's subtype, `StepResult<T>.RoutedIncident`, which the incident router
-returns — a discriminator the result's other consumers deliberately do not read: to a file sweep or
-a send pipeline the routed item is the handled success it ends the pipeline as.
+returns. To a file sweep or a send pipeline the routed item is the handled success it ends the
+pipeline as, and it is completed the same way; they read the subtype only to name the completion
+span's outcome `rejected`.
 
 ### Startup and probes
 

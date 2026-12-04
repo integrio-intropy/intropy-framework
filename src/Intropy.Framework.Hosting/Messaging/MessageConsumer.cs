@@ -166,6 +166,7 @@ internal sealed class MessageConsumer : IDisposable
         // A message left for redelivery is an error; one deliberately dropped is not.
         var errorType = acknowledged ? null : outcome.ErrorType;
         MessageActivity.Complete(activity, outcome, handled.Route, errorType);
+        MessageActivity.Settle(activity, message, outcome, acknowledged);
 
         Log(message, handled.Route, outcome);
         HostingMetrics.RecordConsumedMessage(_componentName, message.PubSubName, message.TopicName,

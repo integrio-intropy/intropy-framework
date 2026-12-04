@@ -50,6 +50,31 @@ public class ExtractorJobTracingTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_WritesTheCompletionSpanInEachFilesTrace_RejectedForARoutedIncident()
+    {
+        var fakes = new ExtractorSweepTestProcess.SweepFakes();
+        fakes.Files.AddFile("order-1.json", ValidInput);
+        fakes.Files.AddFile("order-2.json", ValidInput.Replace("input-42", "input-43").Replace("true", "false"));
+        var sweep = CreateSweep(fakes.CreateServices());
+
+        var (_, files, spans) = await CaptureFileTracesAsync(ct => sweep.ExecuteAsync(ct));
+
+        string? Settled(string name)
+        {
+            var file = files.Single(f => (string?)f.GetTagItem("file.name") == name);
+            var settled = Assert.Single(spans, s => s.DisplayName == "Item.Settled" && s.TraceId == file.TraceId);
+            Assert.Equal(file.SpanId, settled.ParentSpanId);
+            Assert.Equal(ActivityStatusCode.Ok, settled.Status);
+            return (string?)settled.GetTagItem("intropy.item.outcome");
+        }
+
+        Assert.Equal("completed", Settled("order-1.json"));
+        // The validator's incident was routed, so the file is completed: rejected, and not an error.
+        Assert.Equal("rejected", Settled("order-2.json"));
+        Assert.Single(fakes.Incidents.Incidents);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReadsAndCompletesEachFileInsideItsOwnTrace()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();

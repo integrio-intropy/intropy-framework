@@ -1,5 +1,6 @@
 using Intropy.Framework.Adapters.File;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Hosting.Common;
 using Intropy.Framework.Hosting.Sweeps;
 
 namespace Intropy.Framework.Hosting.FileSweeps;
@@ -19,6 +20,9 @@ public sealed class SweptFile : SweptItem
         _source = source;
         Metadata = new Dictionary<string, string> { [SourceContextKeys.FileName] = name };
     }
+
+    /// <inheritdoc />
+    internal override string Kind => ItemSettlement.Kinds.File;
 
     /// <summary>The file's name in the source; the item's <see cref="SweptItem.Id"/>.</summary>
     public string Name => Id;

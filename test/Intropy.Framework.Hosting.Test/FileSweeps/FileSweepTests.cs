@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Intropy.Framework.Adapters.File;
 using Intropy.Framework.Hosting.Jobs;
@@ -180,6 +181,77 @@ public class FileSweepTests
             Assert.Equal(1, f.Value);
             Assert.Equal("sweep-test", f.Tags["intropy.component.name"]);
         });
+    }
+
+    [Fact]
+    public async Task SweepAsync_WritesTheCompletionSpan_UnderTheFilesSpan_OnlyOnceTheFileIsCompleted()
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var run = Guid.NewGuid().ToString("N");
+        var source = new InMemoryFileAdapter()
+            .AddFile($"{run}-consumed.json", "{}").AddFile($"{run}-rejected.json", "{}")
+            .AddFile($"{run}-duplicate.json", "{}").AddFile($"{run}-failed.json", "{}");
+
+        await Sweep(source).SweepAsync((file, _) =>
+        {
+            if (file.Name.EndsWith("-rejected.json", StringComparison.Ordinal))
+                file.IncidentRouted = true; // as the framework's own handler marks a routed incident
+            return Task.FromResult(file.Name.Split('-')[^1] switch
+            {
+                "consumed.json" or "rejected.json" => SweepOutcome.Consumed,
+                "duplicate.json" => SweepOutcome.Duplicate,
+                _ => SweepOutcome.Failed
+            });
+        }, CancellationToken.None);
+
+        List<Activity> spans;
+        lock (stopped) spans = [.. stopped];
+        Activity? SettledUnder(string name)
+        {
+            var file = spans.Single(a => (string?)a.GetTagItem("intropy.source.item") == $"{run}-{name}");
+            return spans.SingleOrDefault(a => a.DisplayName == "Item.Settled" && a.ParentSpanId == file.SpanId);
+        }
+
+        Assert.Equal("completed", SettledUnder("consumed.json")?.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("rejected", SettledUnder("rejected.json")?.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("duplicate", SettledUnder("duplicate.json")?.GetTagItem("intropy.item.outcome"));
+        Assert.Null(SettledUnder("failed.json")); // stays for the next run
+        foreach (var settled in (List<Activity?>)[SettledUnder("consumed.json"), SettledUnder("rejected.json"), SettledUnder("duplicate.json")])
+        {
+            Assert.Equal("file", settled!.GetTagItem("intropy.item.kind"));
+            Assert.Null(settled.GetTagItem("intropy.item.attempt"));
+            Assert.Equal(ActivityStatusCode.Ok, settled.Status);
+        }
+    }
+
+    [Fact]
+    public async Task SweepAsync_WritesNoCompletionSpan_WhenCompletingTheFileFails()
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var name = $"{Guid.NewGuid():N}-uncompletable.json";
+        var source = new InMemoryFileAdapter().AddFile(name, "{}");
+
+        await Sweep(source, new ThrowingCompletion())
+            .SweepAsync((_, _) => Task.FromResult(SweepOutcome.Consumed), CancellationToken.None);
+
+        List<Activity> spans;
+        lock (stopped) spans = [.. stopped];
+        var file = spans.Single(a => (string?)a.GetTagItem("intropy.source.item") == name);
+        Assert.DoesNotContain(spans, a => a.DisplayName == "Item.Settled" && a.ParentSpanId == file.SpanId);
     }
 
     private static FileSweep Sweep(

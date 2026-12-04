@@ -82,11 +82,26 @@ internal sealed class GatewayEndpointHandler
             activity?.SetStatus(ActivityStatusCode.Error, unavailable.Description);
         else if (outcome is GatewayOutcome.Failed failed)
             activity?.SetStatus(ActivityStatusCode.Error, failed.Description);
+        if (SettledOutcome(outcome) is { } settled)
+            ItemSettlement.Record(activity, ItemSettlement.Kinds.Request, settled);
         HostingMetrics.RecordGatewayRequest(ComponentName, Port, OutcomeName(outcome),
             Stopwatch.GetElapsedTime(start));
 
         await _respond(outcome).ExecuteAsync(http);
     }
+
+    /// <summary>How a request was completed, for its completion span; null when it was not. A
+    /// final answer completes it: published, a duplicate, or refused for good (a rejection, or a
+    /// body over the limit, which a resend would not change). One the caller should resend
+    /// (<see cref="GatewayOutcome.Unavailable"/>) is not completed, nor is a request that failed
+    /// with an error (<see cref="GatewayOutcome.Failed"/>).</summary>
+    private static string? SettledOutcome(GatewayOutcome outcome) => outcome switch
+    {
+        GatewayOutcome.Published => ItemSettlement.Outcomes.Completed,
+        GatewayOutcome.Duplicate => ItemSettlement.Outcomes.Duplicate,
+        GatewayOutcome.Rejected or GatewayOutcome.TooLarge => ItemSettlement.Outcomes.Rejected,
+        _ => null
+    };
 
     private async Task<GatewayOutcome> DecideAsync(HttpContext http, string requestId)
     {
