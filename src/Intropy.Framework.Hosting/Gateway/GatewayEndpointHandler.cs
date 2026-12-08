@@ -97,9 +97,9 @@ internal sealed class GatewayEndpointHandler
     /// with an error (<see cref="GatewayOutcome.Failed"/>).</summary>
     private static string? SettledOutcome(GatewayOutcome outcome) => outcome switch
     {
-        GatewayOutcome.Published => ItemSettlement.Outcomes.Completed,
-        GatewayOutcome.Duplicate => ItemSettlement.Outcomes.Duplicate,
-        GatewayOutcome.Rejected or GatewayOutcome.TooLarge => ItemSettlement.Outcomes.Rejected,
+        GatewayOutcome.Published => OutcomeNames.Completed,
+        GatewayOutcome.Duplicate => OutcomeNames.Duplicate,
+        GatewayOutcome.Rejected or GatewayOutcome.TooLarge => OutcomeNames.Rejected,
         _ => null
     };
 
@@ -218,12 +218,12 @@ internal sealed class GatewayEndpointHandler
 
     private static string OutcomeName(GatewayOutcome outcome) => outcome switch
     {
-        GatewayOutcome.Published => "published",
-        GatewayOutcome.Duplicate => "duplicate",
-        GatewayOutcome.Rejected => "rejected",
-        GatewayOutcome.TooLarge => "too_large",
-        GatewayOutcome.Unavailable => "unavailable",
-        GatewayOutcome.Failed => "failed",
+        GatewayOutcome.Published => OutcomeNames.Completed,
+        GatewayOutcome.Duplicate => OutcomeNames.Duplicate,
+        GatewayOutcome.Rejected => OutcomeNames.Rejected,
+        GatewayOutcome.TooLarge => OutcomeNames.TooLarge,
+        GatewayOutcome.Unavailable => OutcomeNames.Unavailable,
+        GatewayOutcome.Failed => OutcomeNames.Failed,
         _ => "unknown",
     };
 }

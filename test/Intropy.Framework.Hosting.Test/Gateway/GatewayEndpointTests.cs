@@ -87,6 +87,13 @@ public class GatewayEndpointTests
         Assert.Equal("rejected", settled?.GetTagItem("intropy.item.outcome"));
         Assert.Equal("request", settled?.GetTagItem("intropy.item.kind"));
         Assert.Equal(ActivityStatusCode.Ok, settled?.Status);
+        // The request span and the gateway's metric name the outcome in the same words.
+        string? OutcomeOf(string requestId) => (string?)stopped()
+            .Single(a => (string?)a.GetTagItem("intropy.gateway.request_id") == requestId)
+            .GetTagItem("intropy.gateway.outcome");
+        Assert.Equal("completed", OutcomeOf($"{run}-published"));
+        Assert.Equal("duplicate", OutcomeOf($"{run}-duplicate"));
+        Assert.Equal("rejected", OutcomeOf($"{run}-rejected"));
     }
 
     [Fact]

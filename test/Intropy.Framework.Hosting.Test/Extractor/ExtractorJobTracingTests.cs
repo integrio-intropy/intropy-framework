@@ -39,7 +39,7 @@ public class ExtractorJobTracingTests
         Assert.Equal(["order-1.json", "order-2.json"], files.Select(f => f.GetTagItem("file.name")).Order());
         Assert.All(files, file =>
         {
-            Assert.Equal("consumed", file.GetTagItem("intropy.sweep.outcome"));
+            Assert.Equal("completed", file.GetTagItem("intropy.sweep.outcome"));
             // The component is the resource's service.name, on every span already.
             Assert.Null(file.GetTagItem("intropy.component.name"));
             // The pipeline continues the file's trace instead of starting one of its own.

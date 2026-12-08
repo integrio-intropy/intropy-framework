@@ -80,7 +80,7 @@ internal static class MessageActivity
         if (activity is null)
             return;
 
-        activity.SetTag(MessagingAttributes.MessageOutcome, HostingMetrics.OutcomeName(outcome.Outcome));
+        activity.SetTag(MessagingAttributes.MessageOutcome, HostingMetrics.OutcomeName(outcome));
         if (route is not null)
             activity.SetTag(MessagingAttributes.LoaderRoute, route);
         if (outcome.Exception is not null)
@@ -104,19 +104,12 @@ internal static class MessageActivity
         if (!acknowledged)
             return;
 
-        var settled = outcome.Outcome switch
-        {
-            MessageOutcome.Processed when outcome.Rejected => ItemSettlement.Outcomes.Rejected,
-            MessageOutcome.Processed => ItemSettlement.Outcomes.Completed,
-            MessageOutcome.Skipped => ItemSettlement.Outcomes.Duplicate,
-            MessageOutcome.Unrouted => ItemSettlement.Outcomes.Unrouted,
-            _ => null
-        };
-        if (settled is null)
+        // The completion span names the outcome as the message's own span and metric do.
+        if (outcome.Outcome is not (MessageOutcome.Processed or MessageOutcome.Skipped or MessageOutcome.Unrouted))
             return;
 
         var attempt = TryGetRetryCount(message.Extensions, out var retryCount) ? retryCount + 1 : 1;
-        ItemSettlement.Record(activity, ItemSettlement.Kinds.Message, settled, attempt);
+        ItemSettlement.Record(activity, ItemSettlement.Kinds.Message, HostingMetrics.OutcomeName(outcome), attempt);
     }
 
     /// <summary>Parses a W3C trace context, as propagated in a CloudEvent's extensions or a call's

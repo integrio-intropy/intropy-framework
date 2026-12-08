@@ -153,34 +153,40 @@ public class FileSweepTests
     }
 
     [Fact]
-    public async Task SweepAsync_RecordsEachFileByOutcome()
+    public async Task SweepAsync_RecordsEachFileByOutcome_InTheCompletionSpansWords()
     {
         using var metrics = new MetricCapture();
         var port = $"metrics-port-{Guid.NewGuid()}";
         var source = new InMemoryFileAdapter()
-            .AddFile("consumed.json", "{}").AddFile("duplicate.json", "{}").AddFile("failed.json", "{}");
+            .AddFile("consumed.json", "{}").AddFile("rejected.json", "{}")
+            .AddFile("duplicate.json", "{}").AddFile("failed.json", "{}");
         var collection = new ServiceCollection();
         collection.AddKeyedSingleton<IFileAdapter>(port, source);
         var sweep = new FileSweep(collection.BuildServiceProvider(), port, "sweep-test", FileCompletion.Delete,
             NullLoggerFactory.Instance);
 
-        await sweep.SweepAsync((file, _) => Task.FromResult(file.Name switch
+        await sweep.SweepAsync((file, _) =>
         {
-            "consumed.json" => SweepOutcome.Consumed,
-            "duplicate.json" => SweepOutcome.Duplicate,
-            _ => SweepOutcome.Failed
-        }), CancellationToken.None);
+            if (file.Name == "rejected.json")
+                file.IncidentRouted = true; // as the framework's own handler marks a routed incident
+            return Task.FromResult(file.Name switch
+            {
+                "consumed.json" or "rejected.json" => SweepOutcome.Consumed,
+                "duplicate.json" => SweepOutcome.Duplicate,
+                _ => SweepOutcome.Failed
+            });
+        }, CancellationToken.None);
 
-        var files = metrics.Of("intropy.sweep.files", "intropy.source.port", port);
-        Assert.Equal(["consumed", "duplicate", "failed"], files.Select(f => (string)f.Tags["intropy.sweep.outcome"]!).Order());
-        // Files are items too: counted on the metric every kind of source shares.
+        // Files are counted on the metric every kind of source shares, and only there.
         var items = metrics.Of("intropy.sweep.items", "intropy.source.port", port);
-        Assert.Equal(["consumed", "duplicate", "failed"], items.Select(i => (string)i.Tags["intropy.sweep.outcome"]!).Order());
-        Assert.All(files, f =>
+        Assert.Equal(["completed", "duplicate", "failed", "rejected"],
+            items.Select(i => (string)i.Tags["intropy.sweep.outcome"]!).Order());
+        Assert.All(items, i =>
         {
-            Assert.Equal(1, f.Value);
-            Assert.Equal("sweep-test", f.Tags["intropy.component.name"]);
+            Assert.Equal(1, i.Value);
+            Assert.Equal("sweep-test", i.Tags["intropy.component.name"]);
         });
+        Assert.Empty(metrics.Of("intropy.sweep.files", "intropy.source.port", port));
     }
 
     [Fact]

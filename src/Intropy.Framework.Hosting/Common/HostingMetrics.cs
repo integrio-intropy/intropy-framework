@@ -8,8 +8,8 @@ using Intropy.Framework.Hosting.Messaging;
 namespace Intropy.Framework.Hosting.Common;
 
 /// <summary>
-/// The Hosting package's metrics: one run-to-completion job run, one swept file, and one consumed
-/// message at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
+/// The Hosting package's metrics: one run-to-completion job run, one swept item, one consumed
+/// message and one gateway request at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
 /// </summary>
 internal static class HostingMetrics
 {
@@ -33,9 +33,6 @@ internal static class HostingMetrics
     private static readonly Histogram<double> JobDuration = Meter.CreateHistogram(
         "intropy.job.duration", "s", "Duration of run-to-completion job runs, sidecar wait and shutdown included.",
         advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = JobDurationBuckets });
-
-    private static readonly Counter<long> SweptFiles = Meter.CreateCounter<long>(
-        "intropy.sweep.files", "{file}", "Source files swept, by outcome.");
 
     private static readonly Counter<long> SweptItems = Meter.CreateCounter<long>(
         "intropy.sweep.items", "{item}", "Source items swept, of every kind of source (files included), by outcome.");
@@ -101,13 +98,14 @@ internal static class HostingMetrics
     /// <summary>Records one swept item of any kind of source, files included.</summary>
     /// <param name="componentName">The component sweeping the item.</param>
     /// <param name="sourcePort">The port the item was swept from.</param>
-    /// <param name="outcome">The item's final outcome.</param>
-    internal static void RecordSweptItem(string componentName, string sourcePort, SweepOutcome outcome) =>
+    /// <param name="outcome">The item's final outcome, as <see cref="OutcomeName(SweepOutcome, bool)"/>
+    /// names it.</param>
+    internal static void RecordSweptItem(string componentName, string sourcePort, string outcome) =>
         SweptItems.Add(1, new TagList
         {
             { "intropy.component.name", componentName },
             { "intropy.source.port", sourcePort },
-            { "intropy.sweep.outcome", OutcomeName(outcome) }
+            { "intropy.sweep.outcome", outcome }
         });
 
     /// <summary>Records one read of a polled source port.</summary>
@@ -122,22 +120,15 @@ internal static class HostingMetrics
             { "intropy.sweep.read.result", result }
         });
 
-    internal static void RecordSweptFile(string componentName, string sourcePort, SweepOutcome outcome) =>
-        SweptFiles.Add(1, new TagList
-        {
-            { "intropy.component.name", componentName },
-            { "intropy.source.port", sourcePort },
-            { "intropy.sweep.outcome", OutcomeName(outcome) }
-        });
-
     /// <summary>Records one message delivered to a subscribing block.</summary>
     /// <param name="componentName">The component consuming the message.</param>
     /// <param name="pubSubName">The pub/sub component the message was delivered from.</param>
     /// <param name="topic">The topic the message was delivered from.</param>
-    /// <param name="outcome"><c>processed</c>, <c>skipped</c>, <c>failed</c>, <c>interrupted</c>
-    /// (by the host stopping: left for redelivery, but not a failure), <c>unrouted</c> (no route
-    /// handles it: a loader's event type, or a Transactional Integration's file) or <c>rejected</c>
-    /// (delivered after stopping began: left for redelivery without processing).</param>
+    /// <param name="outcome">As <see cref="OutcomeName(PipelineOutcome)"/> names it:
+    /// <c>completed</c>, <c>rejected</c> (a business incident was routed for it), <c>duplicate</c>,
+    /// <c>unrouted</c> (no route handles it: a loader's event type, or a Transactional
+    /// Integration's file), <c>failed</c>, <c>interrupted</c> (by the host stopping, or delivered
+    /// after stopping began: left for redelivery, but not a failure) or <c>probe</c>.</param>
     /// <param name="errorType">Set when the message failed, or was unrouted and left for
     /// redelivery.</param>
     /// <param name="duration">How long processing took; <see langword="null"/> when the message
@@ -206,25 +197,30 @@ internal static class HostingMetrics
     private static IEnumerable<Measurement<int>> ObserveActiveMessages() =>
         InFlightRegistrations.Keys.Select(r => new Measurement<int>(r.Count(), r.Tags));
 
-    internal static string OutcomeName(MessageOutcome outcome) => outcome switch
+    /// <summary>Names how a message ended (<c>intropy.message.outcome</c>), in the completion
+    /// span's words when it was completed (<see cref="OutcomeNames"/>).</summary>
+    internal static string OutcomeName(PipelineOutcome outcome) => outcome.Outcome switch
     {
-        MessageOutcome.Processed => "processed",
-        MessageOutcome.Skipped => "skipped",
-        MessageOutcome.Interrupted => "interrupted",
-        MessageOutcome.Unrouted => "unrouted",
-        MessageOutcome.Probe => "probe",
-        _ => "failed"
+        MessageOutcome.Processed when outcome.Rejected => OutcomeNames.Rejected,
+        MessageOutcome.Processed => OutcomeNames.Completed,
+        MessageOutcome.Skipped => OutcomeNames.Duplicate,
+        MessageOutcome.Interrupted => OutcomeNames.Interrupted,
+        MessageOutcome.Unrouted => OutcomeNames.Unrouted,
+        MessageOutcome.Probe => OutcomeNames.Probe,
+        _ => OutcomeNames.Failed
     };
 
-    /// <summary>The outcome of a message delivered after stopping began.</summary>
-    internal const string RejectedOutcome = "rejected";
-
-    internal static string OutcomeName(SweepOutcome outcome) => outcome switch
+    /// <summary>Names how a swept item ended (<c>intropy.sweep.outcome</c>), in the completion
+    /// span's words when it was completed (<see cref="OutcomeNames"/>).</summary>
+    /// <param name="outcome">The item's final outcome.</param>
+    /// <param name="incidentRouted">Whether a business incident was routed for a consumed item.</param>
+    internal static string OutcomeName(SweepOutcome outcome, bool incidentRouted) => outcome switch
     {
-        SweepOutcome.Consumed => "consumed",
-        SweepOutcome.Duplicate => "duplicate",
-        SweepOutcome.Aborted => "aborted",
-        _ => "failed"
+        SweepOutcome.Consumed when incidentRouted => OutcomeNames.Rejected,
+        SweepOutcome.Consumed => OutcomeNames.Completed,
+        SweepOutcome.Duplicate => OutcomeNames.Duplicate,
+        SweepOutcome.Aborted => OutcomeNames.Interrupted,
+        _ => OutcomeNames.Failed
     };
 
     private sealed class InFlightRegistration(TagList tags, Func<int> count) : IDisposable

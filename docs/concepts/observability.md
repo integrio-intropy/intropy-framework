@@ -239,18 +239,35 @@ The `Intropy.Framework.Hosting` meter reports what scheduled jobs are usually al
 |------------|------|------|------|
 | `intropy.job.runs` | Counter | `{run}` | `intropy.job.name`, `process.exit.code` |
 | `intropy.job.duration` | Histogram | `s` | `intropy.job.name`, `process.exit.code` |
-| `intropy.sweep.files` | Counter | `{file}` | `intropy.component.name`, `intropy.source.port`, `intropy.sweep.outcome` (`consumed`, `duplicate`, `failed`, `aborted`) |
+| `intropy.sweep.items` | Counter | `{item}` | `intropy.component.name`, `intropy.source.port`, `intropy.sweep.outcome` |
+| `intropy.sweep.reads` | Counter | `{read}` | `intropy.component.name`, `intropy.source.port`, `intropy.sweep.read.result` (`pages`, `empty`, `not_ready`) |
 | `messaging.client.consumed.messages` | Counter | `{message}` | `messaging.system`, `messaging.operation.name`, `messaging.destination.name`, `intropy.component.name`, `intropy.message.outcome`, `error.type` |
 | `messaging.process.duration` | Histogram | `s` | Same as `messaging.client.consumed.messages` |
+| `intropy.gateway.requests` | Counter | `{request}` | `intropy.component.name`, `intropy.source.port`, `intropy.gateway.outcome` |
+| `intropy.gateway.duration` | Histogram | `s` | Same as `intropy.gateway.requests` |
 
-`intropy.message.outcome` is `processed`, `skipped` (a duplicate), `failed` (left for
-redelivery; `error.type` says why), `unrouted` (no route handles the message), or `interrupted`
-(left for redelivery because the host was stopping, which is not a failure). When a component
-routes its messages, the span and both messaging metrics also carry the route in
+`intropy.sweep.items` counts every swept item, files and polled rows alike.
+
+The outcome tags use the [completion span](#completion-span)'s words for a completed unit, so a
+metric and a trace agree on how a unit ended. The same tags are on the unit's root span.
+
+| Outcome | `intropy.message.outcome` | `intropy.sweep.outcome` | `intropy.gateway.outcome` |
+|---|---|---|---|
+| `completed`: handled (published, loaded, sent) | yes | yes | yes (`202`) |
+| `rejected`: a business incident was routed for it, or the gateway refused it (`422`) | yes | yes | yes |
+| `duplicate`: an idempotent duplicate | yes | yes | yes (`200`) |
+| `unrouted`: no route handles the message | yes | | |
+| `too_large`: the body is over the limit (`413`); the completion span says `rejected` | | | yes |
+| `failed`: left for redelivery, the next run or the caller; on messages `error.type` says why | yes | yes | yes (`500`) |
+| `unavailable`: answered `503`, for the caller to resend | | | yes |
+| `interrupted`: left for redelivery or the next run because the host is stopping, which is not a failure; on messages also one delivered after stopping began | yes | yes | |
+| `probe`: a Transactional Integration's internal queue probe | yes | | |
+
+When a component routes its messages, the span and both messaging metrics also carry the route in
 `intropy.loader.route`: a loader's event type, or a Transactional Integration's send route (its
 ports, for example `orders-se+orders-no`). A component with several source
 ports sweeps them one after another in one run, so `intropy.source.port` on
-`intropy.sweep.files` tells the ports apart. An extractor's routes show in `pipeline.name`
+`intropy.sweep.items` tells the ports apart. An extractor's routes show in `pipeline.name`
 (`{component}.Process.{route}`, for example `orders-extractor.Process.orders-se+orders-no`). A run that never started, because the sidecar didn't come up,
 is counted with exit code `2`. Job durations use buckets from 1 second to 1 hour. Message
 durations use the buckets that the messaging conventions advise.

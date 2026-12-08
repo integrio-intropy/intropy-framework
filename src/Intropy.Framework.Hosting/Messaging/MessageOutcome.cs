@@ -6,13 +6,14 @@ namespace Intropy.Framework.Hosting.Messaging;
 /// </summary>
 internal enum MessageOutcome
 {
-    /// <summary>Acknowledged: the message was processed.</summary>
+    /// <summary>Acknowledged: the message was processed. Recorded as <c>completed</c>, or as
+    /// <c>rejected</c> when a business incident was routed for it.</summary>
     Processed,
 
-    /// <summary>An idempotent duplicate: acknowledged, counted as skipped.</summary>
+    /// <summary>An idempotent duplicate: acknowledged, recorded as <c>duplicate</c>.</summary>
     Skipped,
 
-    /// <summary>Left for redelivery, counted as failed.</summary>
+    /// <summary>Left for redelivery, recorded as <c>failed</c>.</summary>
     Failed,
 
     /// <summary>Interrupted by the host stopping: left for redelivery. Recorded as

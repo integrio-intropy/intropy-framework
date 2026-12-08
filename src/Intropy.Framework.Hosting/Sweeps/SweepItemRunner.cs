@@ -101,14 +101,15 @@ public sealed class SweepItemRunner
                 ["SourceItem"] = itemId,
                 ["SourcePort"] = _port
             };
-            SweepOutcome outcome;
+            ItemResult result;
             using (_logger.BeginScope(scope))
-                outcome = await RunInScopeAsync(itemId, createItem, handle, complete, activity, ct);
+                result = await RunInScopeAsync(itemId, createItem, handle, complete, activity, ct);
 
-            RecordOutcome(activity, outcome);
-            HostingMetrics.RecordSweptItem(_context.ComponentName, _port, outcome);
-            Count(outcome);
-            return outcome;
+            var outcomeName = HostingMetrics.OutcomeName(result.Outcome, result.IncidentRouted);
+            RecordOutcome(activity, result.Outcome, outcomeName);
+            HostingMetrics.RecordSweptItem(_context.ComponentName, _port, outcomeName);
+            Count(result.Outcome);
+            return result.Outcome;
         }
         finally
         {
@@ -171,17 +172,17 @@ public sealed class SweepItemRunner
 
     /// <summary>Tags the item's outcome. An item left in its source is an error of its trace; a
     /// more specific status already set while processing it is kept.</summary>
-    private static void RecordOutcome(Activity? activity, SweepOutcome outcome)
+    private static void RecordOutcome(Activity? activity, SweepOutcome outcome, string outcomeName)
     {
         if (activity is null)
             return;
 
-        activity.SetTag("intropy.sweep.outcome", HostingMetrics.OutcomeName(outcome));
+        activity.SetTag("intropy.sweep.outcome", outcomeName);
         if (outcome is SweepOutcome.Failed && activity.Status == ActivityStatusCode.Unset)
             activity.SetStatus(ActivityStatusCode.Error, "The item was not handled; it stays in its source for the next run");
     }
 
-    private async Task<SweepOutcome> RunInScopeAsync<TItem>(
+    private async Task<ItemResult> RunInScopeAsync<TItem>(
         string itemId,
         Func<IServiceProvider, TItem> createItem,
         Func<TItem, CancellationToken, Task<SweepOutcome>> handle,
@@ -222,9 +223,11 @@ public sealed class SweepItemRunner
             {
                 case SweepOutcome.Consumed or SweepOutcome.Duplicate:
                     var completed = await CompleteAsync(item, outcome, complete, activity);
-                    if (completed == outcome)
-                        ItemSettlement.Record(activity, item.Kind, SettledOutcome(item, outcome));
-                    return completed;
+                    if (completed != outcome)
+                        return completed;
+                    ItemSettlement.Record(activity, item.Kind,
+                        HostingMetrics.OutcomeName(completed, item.IncidentRouted));
+                    return new ItemResult(completed, item.IncidentRouted);
                 case SweepOutcome.Aborted when ct.IsCancellationRequested:
                     return SweepOutcome.Aborted;
                 case SweepOutcome.Aborted:
@@ -241,12 +244,12 @@ public sealed class SweepItemRunner
         }
     }
 
-    private static string SettledOutcome(SweptItem item, SweepOutcome outcome) => outcome switch
+    /// <summary>An item's final outcome, and whether a business incident was routed for a
+    /// completed item, which telemetry names <c>rejected</c>.</summary>
+    private readonly record struct ItemResult(SweepOutcome Outcome, bool IncidentRouted = false)
     {
-        SweepOutcome.Duplicate => ItemSettlement.Outcomes.Duplicate,
-        _ when item.IncidentRouted => ItemSettlement.Outcomes.Rejected,
-        _ => ItemSettlement.Outcomes.Completed
-    };
+        public static implicit operator ItemResult(SweepOutcome outcome) => new(outcome);
+    }
 
     /// <returns><paramref name="outcome"/> once the item is completed;
     /// <see cref="SweepOutcome.Failed"/> when completion failed and the item stays. The handler

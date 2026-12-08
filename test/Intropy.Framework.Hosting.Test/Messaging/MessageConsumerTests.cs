@@ -190,7 +190,7 @@ public class MessageConsumerTests
         Assert.Equal("order.created", span.GetTagItem("cloudevents.event_type"));
         Assert.Equal("order-42", span.GetTagItem("cloudevents.event_subject"));
         Assert.Equal("order.created", span.GetTagItem("intropy.loader.route"));
-        Assert.Equal("processed", span.GetTagItem("intropy.message.outcome"));
+        Assert.Equal("completed", span.GetTagItem("intropy.message.outcome"));
         Assert.Equal(2L, span.GetTagItem("intropy.message.retry_count"));
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
     }
@@ -329,7 +329,7 @@ public class MessageConsumerTests
     }
 
     [Fact]
-    public async Task HandleAsync_AfterStopBegan_CountsTheMessageAsRejected_WithoutAProcessingDuration()
+    public async Task HandleAsync_AfterStopBegan_CountsTheMessageAsInterrupted_WithoutAProcessingDuration()
     {
         using var metrics = new MetricCapture();
         var topic = $"rejected-{Guid.NewGuid()}";
@@ -339,7 +339,7 @@ public class MessageConsumerTests
         await consumer.HandleAsync(Request(topic: topic), CancellationToken.None);
 
         var consumed = Assert.Single(metrics.Of("messaging.client.consumed.messages", "messaging.destination.name", topic));
-        Assert.Equal("rejected", consumed.Tags["intropy.message.outcome"]);
+        Assert.Equal("interrupted", consumed.Tags["intropy.message.outcome"]);
         Assert.Empty(metrics.Of("messaging.process.duration", "messaging.destination.name", topic));
     }
 
@@ -442,8 +442,8 @@ public class MessageConsumerTests
     }
 
     [Theory]
-    [InlineData(nameof(MessageOutcome.Processed), "processed", null)]
-    [InlineData(nameof(MessageOutcome.Skipped), "skipped", null)]
+    [InlineData(nameof(MessageOutcome.Processed), "completed", null)]
+    [InlineData(nameof(MessageOutcome.Skipped), "duplicate", null)]
     [InlineData(nameof(MessageOutcome.Failed), "failed", "technical_failure")]
     [InlineData(nameof(MessageOutcome.Interrupted), "interrupted", null)]
     [InlineData(nameof(MessageOutcome.Unrouted), "unrouted", "unrouted")]
@@ -467,6 +467,26 @@ public class MessageConsumerTests
         Assert.Equal(errorType, consumed.Tags.GetValueOrDefault("error.type"));
         var duration = Assert.Single(metrics.Of("messaging.process.duration", "messaging.destination.name", topic));
         Assert.Equal(outcomeName, duration.Tags["intropy.message.outcome"]);
+    }
+
+    [Fact]
+    public async Task HandleAsync_RecordsAMessageARoutedIncidentRejected_AsRejected()
+    {
+        using var metrics = new MetricCapture();
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var topic = $"rejected-topic-{Guid.NewGuid()}";
+        using var consumer = Consumer((_, _, _, _) => Task.FromResult(new HandledMessage(
+            new PipelineOutcome(MessageOutcome.Processed, Rejected: true))), topic);
+
+        var response = await consumer.HandleAsync(Request("msg-rejected", topic: topic), CancellationToken.None);
+
+        Assert.Equal(Status.Success, response.Status);
+        var consumed = Assert.Single(metrics.Of("messaging.client.consumed.messages", "messaging.destination.name", topic));
+        Assert.Equal("rejected", consumed.Tags["intropy.message.outcome"]);
+        var span = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == "msg-rejected");
+        Assert.Equal("rejected", span.GetTagItem("intropy.message.outcome"));
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
     }
 
     // The completion span: one Item.Settled under the consumer span when the message is

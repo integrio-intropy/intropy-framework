@@ -104,7 +104,7 @@ internal sealed class MessageConsumer : IDisposable
         {
             _logger.LogDebug("Message {MessageId} was delivered after stopping began; left for redelivery", request.Id);
             HostingMetrics.RecordConsumedMessage(_componentName, request.PubsubName, request.Topic,
-                HostingMetrics.RejectedOutcome, errorType: null, duration: null);
+                OutcomeNames.Interrupted, errorType: null, duration: null);
             return Retry;
         }
 
@@ -170,7 +170,7 @@ internal sealed class MessageConsumer : IDisposable
 
         Log(message, handled.Route, outcome);
         HostingMetrics.RecordConsumedMessage(_componentName, message.PubSubName, message.TopicName,
-            HostingMetrics.OutcomeName(outcome.Outcome), errorType, Stopwatch.GetElapsedTime(start), handled.Route);
+            HostingMetrics.OutcomeName(outcome), errorType, Stopwatch.GetElapsedTime(start), handled.Route);
         return acknowledged ? Success : Retry;
     }
 

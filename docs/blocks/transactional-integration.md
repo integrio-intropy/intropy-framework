@@ -336,7 +336,7 @@ for redelivery and counted as failed. It is never acknowledged silently.
 
 The ports are swept one after another, in the order they are declared, within one run. If listing
 or sweeping one port fails, the other ports are still swept. The run then fails, and the error names
-every port that failed. Each port's spans and `intropy.sweep.files` metrics carry its name in
+every port that failed. Each port's spans and `intropy.sweep.items` metrics carry its name in
 `intropy.source.port`.
 
 ### Idempotency

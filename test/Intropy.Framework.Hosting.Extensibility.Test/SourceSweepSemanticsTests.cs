@@ -179,7 +179,7 @@ public class SourceSweepSemanticsTests
         Assert.NotEqual(spans[0].TraceId, spans[1].TraceId);
         var consumed = spans.Single(s => (string?)s.GetTagItem("intropy.source.item") == "a");
         var failed = spans.Single(s => (string?)s.GetTagItem("intropy.source.item") == "b");
-        Assert.Equal("consumed", consumed.GetTagItem("intropy.sweep.outcome"));
+        Assert.Equal("completed", consumed.GetTagItem("intropy.sweep.outcome"));
         Assert.Equal(ActivityStatusCode.Unset, consumed.Status);
         Assert.Equal("failed", failed.GetTagItem("intropy.sweep.outcome"));
         Assert.Equal(ActivityStatusCode.Error, failed.Status);
