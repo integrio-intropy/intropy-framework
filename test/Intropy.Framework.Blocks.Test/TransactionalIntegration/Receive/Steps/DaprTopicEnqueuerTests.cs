@@ -167,17 +167,26 @@ public class DaprTopicEnqueuerTests
     {
         using var testSource = new ActivitySource($"enqueuer-test-{Guid.NewGuid()}");
         var stopped = new List<Activity>();
+        var trace = default(ActivityTraceId);
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source == testSource || source.Name == "Intropy.Framework.Blocks",
-            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            // Only this test's trace. A listener's vote samples a span for every listener, so
+            // sampling the whole Blocks source would create spans in tests running in parallel,
+            // some of which assert that nothing samples it.
+            Sample = (ref options) => options.Source == testSource || options.TraceId == trace
+                ? ActivitySamplingResult.AllDataAndRecorded
+                : ActivitySamplingResult.None,
             ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
         };
         ActivitySource.AddActivityListener(listener);
 
         Activity root;
         using (root = testSource.StartActivity("test")!)
+        {
+            trace = root.TraceId;
             await act();
+        }
 
         lock (stopped)
             return (root, stopped.Where(a => a.Source.Name == "Intropy.Framework.Blocks" && a.TraceId == root.TraceId).ToList());
