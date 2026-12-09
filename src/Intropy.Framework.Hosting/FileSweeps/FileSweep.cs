@@ -45,7 +45,7 @@ namespace Intropy.Framework.Hosting.FileSweeps;
 /// every log written while the file is processed, which also carries the file name as a logging
 /// scope. Each file is handled by a <see cref="SweepItemRunner"/>, as every framework sweep's
 /// items are; the span is also tagged <c>file.name</c>, and each file is counted on
-/// <c>intropy.sweep.files</c> as well as <c>intropy.sweep.items</c>. A handler continues the file's trace rather than detaching from it, so the trace can
+/// <c>intropy.sweep.items</c>. A handler continues the file's trace rather than detaching from it, so the trace can
 /// continue downstream (through the queue, for a Transactional Integration).
 /// </para>
 /// </remarks>
@@ -113,10 +113,6 @@ public sealed class FileSweep(
         SpanTags = new Dictionary<string, object?> { ["file.name"] = entry.Name },
         LogScope = new Dictionary<string, object> { ["FileName"] = entry.Name },
     };
-
-    /// <summary>Counts the file on <c>intropy.sweep.files</c>.</summary>
-    protected override void OnItemSwept(FileEntry entry, SweepOutcome outcome) =>
-        HostingMetrics.RecordSweptFile(Context.ComponentName, Port, outcome);
 
     // The adapter is a singleton: resolving it again for each file returns the one listed from.
     private IFileAdapter Source => provider.GetRequiredKeyedService<IFileAdapter>(Port);

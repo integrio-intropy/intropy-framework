@@ -315,8 +315,8 @@ public sealed record InboxSourcePort(string Name, Inbox Inbox) : SourcePort(Name
 
 `ListAsync` may stream (pages of an API, for example): each entry is handled before the next is
 requested. `TelemetryOf` adds span tags and logging-scope entries of the source's own (a file adds
-`file.name` and `FileName`), and `OnItemSwept` sees each final outcome (a file counts it on
-`intropy.sweep.files`). The framework's own keys always win: a source's tags cannot replace
+`file.name` and `FileName`), and `OnItemSwept` sees each final outcome (a polled source stops its
+read after a failed item). The framework's own keys always win: a source's tags cannot replace
 `intropy.source.port`, `intropy.source.item` or `intropy.sweep.outcome`, nor its scope entries
 `SourcePort` or `SourceItem`.
 
@@ -559,7 +559,9 @@ the process serves requests.
 | `SidecarTimeout` | 60 seconds per wait; the gateway waits again after it |
 
 Requests are counted by `intropy.gateway.requests` and timed by `intropy.gateway.duration`, tagged
-with the component, the endpoint's port and `intropy.gateway.outcome`.
+with the component, the endpoint's port and `intropy.gateway.outcome`: `completed`, `duplicate`,
+`rejected`, `too_large`, `unavailable` or `failed`, the completion span's words for a request
+answered for good ([Observability: Metrics](https://github.com/integrio-intropy/intropy-framework/blob/main/docs/concepts/observability.md#metrics)).
 
 ## License
 

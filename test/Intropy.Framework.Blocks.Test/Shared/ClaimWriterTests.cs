@@ -153,7 +153,7 @@ public class ClaimWriterTests
 
         // Filtered by parent, not just by name: the listener sees the whole Blocks source, and other
         // test classes in this assembly run in parallel and start ClaimCheck spans of their own.
-        var claimCheck = Assert.Single(started, a => a.ParentSpanId == step.SpanId);
+        var claimCheck = Assert.Single(Snapshot(started), a => a.ParentSpanId == step.SpanId);
         Assert.Equal(ClaimCheckSpanName, claimCheck.OperationName);
         Assert.Equal(key, claimCheck.GetTagItem("intropy.claim_check.key"));
     }
@@ -171,7 +171,7 @@ public class ClaimWriterTests
 
         // By parent, for the same reason as above: a ClaimCheck span from a concurrent test class
         // would otherwise fail this.
-        Assert.DoesNotContain(started, a => a.ParentSpanId == step.SpanId);
+        Assert.DoesNotContain(Snapshot(started), a => a.ParentSpanId == step.SpanId);
         Assert.Equal(false, step.GetTagItem("intropy.claim_check"));
     }
 
@@ -210,7 +210,14 @@ public class ClaimWriterTests
     {
         var listener = new ActivityListener
         {
-            ActivityStarted = a => started?.Add(a),
+            // Test classes run in parallel, and their ClaimCheck spans reach this listener too.
+            ActivityStarted = a =>
+            {
+                if (started is null)
+                    return;
+                lock (started)
+                    started.Add(a);
+            },
             ShouldListenTo = source =>
                 source.Name is "Intropy.Framework.Blocks.Test" or "Intropy.Framework.Blocks",
             // Narrow on purpose. A listener is global and its vote makes an activity sampled for
@@ -224,6 +231,14 @@ public class ClaimWriterTests
         };
         ActivitySource.AddActivityListener(listener);
         return listener;
+    }
+
+    /// <summary>A copy of what <see cref="Listen"/> collected, safe to enumerate while spans from
+    /// parallel test classes keep arriving.</summary>
+    private static List<Activity> Snapshot(List<Activity> started)
+    {
+        lock (started)
+            return [.. started];
     }
 
     private const string ClaimCheckSpanName = "ClaimCheck";

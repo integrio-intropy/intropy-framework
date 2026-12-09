@@ -91,7 +91,7 @@ internal sealed class BulkMessageConsumer : IDisposable
         {
             _logger.LogDebug("Batch {BatchId} of {Count} messages was delivered after stopping began; left for redelivery",
                 request.Id, request.Entries.Count);
-            RecordEach(request, HostingMetrics.RejectedOutcome, errorType: null);
+            RecordEach(request, OutcomeNames.Interrupted, errorType: null);
             return RespondAll(request, Status.Retry);
         }
 
@@ -172,7 +172,7 @@ internal sealed class BulkMessageConsumer : IDisposable
 
                 // A batch is processed as one unit, so its messages have no duration of their own:
                 // each is counted with its outcome, and the batch's time is recorded once.
-                Record(messages[i], HostingMetrics.OutcomeName(outcome.Outcome), errorType, duration: null,
+                Record(messages[i], HostingMetrics.OutcomeName(outcome), errorType, duration: null,
                     route?.Name);
             }
 
@@ -265,7 +265,7 @@ internal sealed class BulkMessageConsumer : IDisposable
             "Entry {EntryId} of batch {BatchId} was delivered as raw bytes rather than a CloudEvent, so it carries no event type to route on; {Handling}",
             entryId, request.Id, _settings.AcknowledgeUnrouted ? "dropped" : "left for redelivery");
         HostingMetrics.RecordConsumedMessage(_componentName, request.PubsubName, request.Topic,
-            HostingMetrics.OutcomeName(MessageOutcome.Unrouted), errorType: null, duration: null);
+            OutcomeNames.Unrouted, errorType: null, duration: null);
     }
 
     private void LogUnrouted(List<IncomingMessage> messages) =>

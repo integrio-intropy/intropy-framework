@@ -23,7 +23,9 @@ internal static class ItemSettlement
     /// <summary>The completion span's name.</summary>
     internal const string SpanName = "Item.Settled";
 
-    /// <summary>How the unit was completed: one of <see cref="Outcomes"/>.</summary>
+    /// <summary>How the unit was completed: <see cref="OutcomeNames.Completed"/>,
+    /// <see cref="OutcomeNames.Duplicate"/>, <see cref="OutcomeNames.Rejected"/> or
+    /// <see cref="OutcomeNames.Unrouted"/>.</summary>
     internal const string OutcomeAttribute = "intropy.item.outcome";
 
     /// <summary>What the unit is: one of <see cref="Kinds"/>.</summary>
@@ -31,24 +33,6 @@ internal static class ItemSettlement
 
     /// <summary>The delivery attempt that completed a message, counted from 1.</summary>
     internal const string AttemptAttribute = "intropy.item.attempt";
-
-    /// <summary>The values of <see cref="OutcomeAttribute"/>.</summary>
-    internal static class Outcomes
-    {
-        /// <summary>Handled: published, loaded or sent.</summary>
-        internal const string Completed = "completed";
-
-        /// <summary>An idempotent duplicate of a unit already handled.</summary>
-        internal const string Duplicate = "duplicate";
-
-        /// <summary>Rejected on business grounds: a business incident was routed for it, or a
-        /// gateway refused it for good.</summary>
-        internal const string Rejected = "rejected";
-
-        /// <summary>A message no route handles, acknowledged because the loader drops unrouted
-        /// messages.</summary>
-        internal const string Unrouted = "unrouted";
-    }
 
     /// <summary>The values of <see cref="KindAttribute"/>.</summary>
     internal static class Kinds
@@ -63,7 +47,7 @@ internal static class ItemSettlement
     /// span. Nothing is written when the unit has no span (no listener samples it).</summary>
     /// <param name="unit">The unit's root span.</param>
     /// <param name="kind">What the unit is: one of <see cref="Kinds"/>.</param>
-    /// <param name="outcome">How it was completed: one of <see cref="Outcomes"/>.</param>
+    /// <param name="outcome">How it was completed: see <see cref="OutcomeAttribute"/>.</param>
     /// <param name="attempt">The delivery attempt that completed a message; null for other units.</param>
     internal static void Record(Activity? unit, string kind, string outcome, long? attempt = null)
     {
