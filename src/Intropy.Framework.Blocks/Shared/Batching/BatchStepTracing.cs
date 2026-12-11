@@ -3,7 +3,7 @@ using Intropy.Framework.Blocks.Common;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Core.Pipeline.Core;
 
-namespace Intropy.Framework.Blocks.BulkLoader;
+namespace Intropy.Framework.Blocks.Shared.Batching;
 
 /// <summary>
 /// The spans of a batch step, such as a batch lookup or a batch send. The step is one call for many

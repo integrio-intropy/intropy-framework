@@ -27,12 +27,15 @@ The difference is that an extractor or the sender can be a **batch step**. It is
 
 Hosting runs a Bulk Loader on a Dapr bulk subscription with `AddBulkLoader`. You can also call `Execute` directly with a batch of payloads and contexts.
 
-!!! note "Step namespace"
-    Every Bulk Loader step is in `Intropy.Framework.Blocks.BulkLoader.Steps`: the per-message
+!!! note "Step namespaces"
+    The Bulk Loader's per-message steps are in `Intropy.Framework.Blocks.BulkLoader.Steps`:
     `DeserializeStep`, `ExtractStep`, `ValidateStep`, `TransformStep`, `SendStep` and
-    `SendReceiptStep`, and the batch steps `BatchExtractStep` and `BatchSendStep`. They mirror the
-    Loader's steps but are separate types, so a Loader step cannot be passed to a Bulk Loader. Import
-    the Bulk Loader's namespace, not `Intropy.Framework.Blocks.Loader.Steps`.
+    `SendReceiptStep`. They mirror the Loader's steps but are separate types, so a Loader step cannot
+    be passed to a Bulk Loader. Import the Bulk Loader's namespace, not
+    `Intropy.Framework.Blocks.Loader.Steps`.
+
+    The batch steps `BatchExtractStep` and `BatchSendStep` are in
+    `Intropy.Framework.Blocks.Shared.Steps`, because more than one block runs them.
 
 ## Building a Bulk Loader
 

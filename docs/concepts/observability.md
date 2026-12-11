@@ -190,7 +190,7 @@ An extractor and the loaders that consume its events share a trace, because the 
 
 A Bulk Loader processes many messages in one batch, but traces each message the way a
 single-message Loader would: in its producer's trace. Each batch step — a batch lookup
-(`Step.BulkExtract`) or the batch send (`Step.BulkSend`), each one call that carries them all — is
+(`Step.BatchExtract`) or the batch send (`Step.BatchSend`), each one call that carries them all — is
 traced once in a trace of its own, and the two are linked both ways.
 
 ```
@@ -198,22 +198,22 @@ message trace (one per message, continuing its producer's trace)
 └─ process {topic}                     Consumer; outcome and route, as for a single message
    └─ Pipeline.{pipeline}              one per message, open from its first step to its last
       ├─ Step.Deserialize
-      ├─ Step.BulkExtract              the batch call's start and end, this message's verdict,
+      ├─ Step.BatchExtract             the batch call's start and end, this message's verdict,
       │                                linked to the batch call (intropy.link.kind = batch)
       ├─ Step.Validate … Step.Transform
-      ├─ Step.BulkSend                 likewise, for the batch send
+      ├─ Step.BatchSend                likewise, for the batch send
       ├─ Step.IdempotencyRecord, Step.Send (receipt)
       └─ Finalizer.RouteBusinessIncidents
 
 batch step trace (one per batch step, per batch)
-└─ Step.BulkExtract / Step.BulkSend    root; messaging.batch.message_count,
+└─ Step.BatchExtract / Step.BatchSend  root; messaging.batch.message_count,
    │                                   intropy.batch.succeeded_count, intropy.batch.failed_count;
    │                                   linked to each message's pipeline span (intropy.link.kind = message)
    └─ the external call (HttpClient or gRPC client spans)
 ```
 
-A pipeline without batch extractors has no `Step.BulkExtract` spans, and one with a per-message
-sender has a `Step.Send` per message instead of `Step.BulkSend`. A message that fails before a batch
+A pipeline without batch extractors has no `Step.BatchExtract` spans, and one with a per-message
+sender has a `Step.Send` per message instead of `Step.BatchSend`. A message that fails before a batch
 step — invalid, a duplicate, rejected by the lookup — has no span for it and is not linked from its
 trace. A message that cannot be prepared at all, such as one with a claim pointer that cannot be
 resolved, has only its `process` span, with `Error` status.

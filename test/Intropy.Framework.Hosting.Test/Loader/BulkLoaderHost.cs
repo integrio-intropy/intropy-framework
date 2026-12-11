@@ -4,6 +4,7 @@ using Intropy.Contracts.BusinessIncidentService;
 using Intropy.Framework.Blocks.BulkLoader;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Configuration;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Hosting.Loader;

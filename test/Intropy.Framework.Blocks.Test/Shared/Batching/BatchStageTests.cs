@@ -1,10 +1,11 @@
+using Intropy.Framework.Blocks.Shared.Batching;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Contracts.BusinessIncidentService;
-using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
-namespace Intropy.Framework.Blocks.Test.BulkLoader;
+namespace Intropy.Framework.Blocks.Test.Shared.Batching;
 
 file sealed class RecordingBatchSender : BatchSendStep<string, Context>
 {
@@ -130,12 +131,12 @@ public class BatchStageTests
 
         var output = await BatchStage.ApplyAsync(batch, extractor, CancellationToken.None);
 
-        Assert.Equal("BulkExtract", extractor.StepName);
+        Assert.Equal("BatchExtract", extractor.StepName);
         Assert.All(output, o =>
         {
             var failure = Assert.IsType<StepResult<string>.BusinessFailure>(o.Result);
             Assert.True(failure.Retriable);
-            Assert.Contains("'BulkExtract'", failure.Value.Description);
+            Assert.Contains("'BatchExtract'", failure.Value.Description);
         });
     }
 

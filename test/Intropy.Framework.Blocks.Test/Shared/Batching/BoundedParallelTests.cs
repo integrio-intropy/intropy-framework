@@ -1,7 +1,7 @@
+using Intropy.Framework.Blocks.Shared.Batching;
 using System.Collections.Concurrent;
-using Intropy.Framework.Blocks.BulkLoader;
 
-namespace Intropy.Framework.Blocks.Test.BulkLoader;
+namespace Intropy.Framework.Blocks.Test.Shared.Batching;
 
 public class BoundedParallelTests
 {

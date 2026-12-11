@@ -2,6 +2,7 @@ using System.Diagnostics;
 using CloudNative.CloudEvents;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Hosting.Messaging;
 using Intropy.Framework.Testing.Delivery;
@@ -199,14 +200,14 @@ public class BulkLoaderCallbackTests
             Assert.Equal(process.SpanId, settled.ParentSpanId);
             Assert.All(trace.Where(s => s != process && s != pipeline && s != settled),
                 s => Assert.Equal(pipeline.SpanId, s.ParentSpanId));
-            Assert.Contains(trace, s => s.DisplayName == "Step.BulkSend");
+            Assert.Contains(trace, s => s.DisplayName == "Step.BatchSend");
             Assert.Contains(trace, s => s.DisplayName.StartsWith("Finalizer.", StringComparison.Ordinal));
             pipelines.Add(pipeline);
         }
 
         // The send itself is traced once, in a trace of its own, linked to every message.
         var batch = Assert.Single(spans.RootsLinkedTo(pipelines[0]));
-        Assert.Equal("Step.BulkSend", batch.DisplayName);
+        Assert.Equal("Step.BatchSend", batch.DisplayName);
         Assert.DoesNotContain(batch.TraceId, traces);
         Assert.All(pipelines, p => Assert.Contains(batch.Links, l => l.Context.SpanId == p.SpanId));
     }

@@ -157,8 +157,8 @@ The Blocks package provides pre-named step abstractions for common integration p
 ### Loader steps
 
 The Bulk Loader has its own per-message steps with the same names, in
-`Intropy.Framework.Blocks.BulkLoader.Steps`, next to its batch steps `BatchExtractStep` and
-`BatchSendStep`. It has no serialize step: its `SendStep<T, TCtx>` and `SendReceiptStep<T, TCtx>`
+`Intropy.Framework.Blocks.BulkLoader.Steps`. Its batch steps `BatchExtractStep` and
+`BatchSendStep` are in `Intropy.Framework.Blocks.Shared.Steps`. It has no serialize step: its `SendStep<T, TCtx>` and `SendReceiptStep<T, TCtx>`
 still take the transformed output.
 
 | Abstract class | Base class | Input → Output |

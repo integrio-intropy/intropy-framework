@@ -1,5 +1,5 @@
+using Intropy.Framework.Blocks.Shared.Batching;
 using Intropy.Contracts.BusinessIncidentService;
-using Intropy.Framework.Blocks.BulkLoader;
 using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Core.Pipeline.Abstractions.Enums;
 using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
@@ -7,7 +7,7 @@ using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Core.Pipeline.Abstractions.Steps;
 using Intropy.Framework.Core.Pipeline.Core;
 
-namespace Intropy.Framework.Blocks.Test.BulkLoader;
+namespace Intropy.Framework.Blocks.Test.Shared.Batching;
 
 /// <summary>A step that appends its name to the input, so the test can observe how many times (and
 /// on what value) the chain called it.</summary>
@@ -42,7 +42,7 @@ file sealed class RecordingFinalizer : Finalizer<string, Context>
     }
 }
 
-public class BulkPipelineTests
+public class BatchPipelineTests
 {
     private static Context NewContext() => new([]);
 
@@ -51,7 +51,7 @@ public class BulkPipelineTests
     {
         var append = new AppendStep("-B");
 
-        var (result, _, _) = await BulkPipeline.Resume(new StepResult<string>.Success("A"), NewContext())
+        var (result, _, _) = await BatchPipeline.Resume(new StepResult<string>.Success("A"), NewContext())
             .AddStep(append);
 
         Assert.Equal(1, append.CallCount);
@@ -64,7 +64,7 @@ public class BulkPipelineTests
         var append = new AppendStep("-B");
         var incident = new BusinessIncidentData { Description = "pre-send failure" };
 
-        var (result, _, _) = await BulkPipeline
+        var (result, _, _) = await BatchPipeline
             .Resume(new StepResult<string>.BusinessFailure(incident, Retriable: true), NewContext())
             .AddStep(append);
 
@@ -80,7 +80,7 @@ public class BulkPipelineTests
         var append = new AppendStep("-B");
         var failure = new TechnicalFailure("boom", null);
 
-        var (result, _, _) = await BulkPipeline
+        var (result, _, _) = await BatchPipeline
             .Resume(new StepResult<string>.TechnicalFailure(failure), NewContext())
             .AddStep(append);
 
@@ -93,7 +93,7 @@ public class BulkPipelineTests
     {
         var append = new AppendStep("-B");
 
-        var (result, _, _) = await BulkPipeline.Resume(new StepResult<string>.Cancelled(), NewContext())
+        var (result, _, _) = await BatchPipeline.Resume(new StepResult<string>.Cancelled(), NewContext())
             .AddStep(append);
 
         Assert.Equal(0, append.CallCount);
@@ -106,7 +106,7 @@ public class BulkPipelineTests
         var finalizer = new RecordingFinalizer();
         var incident = new BusinessIncidentData { Description = "send failure" };
 
-        var (result, _, _) = await BulkPipeline
+        var (result, _, _) = await BatchPipeline
             .Resume(new StepResult<string>.BusinessFailure(incident, Retriable: false), NewContext())
             .AddFinalizer(finalizer);
 

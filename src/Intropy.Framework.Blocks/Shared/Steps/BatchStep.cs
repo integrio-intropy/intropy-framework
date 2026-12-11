@@ -1,16 +1,16 @@
 using Intropy.Contracts.BusinessIncidentService;
-using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
-namespace Intropy.Framework.Blocks.BulkLoader.Steps;
+namespace Intropy.Framework.Blocks.Shared.Steps;
 
 /// <summary>
-/// A pipeline position that handles every message of a batch in one call, instead of one call per
-/// message. Implementations see only the entries whose chain up to this step succeeded; the bulk
-/// loader passes the rest through unchanged and merges verdicts back into the original batch order —
-/// implementations never partition, merge, or reorder the batch themselves.
+/// A pipeline position that handles every item of a batch in one call, instead of one call per
+/// item. Implementations see only the entries whose chain up to this step succeeded; the block
+/// running the step (a bulk loader) passes the rest through unchanged and merges verdicts back into
+/// the original batch order — implementations never partition, merge, or reorder the batch
+/// themselves.
 /// </summary>
-/// <typeparam name="T">Per-message input and output type.</typeparam>
+/// <typeparam name="T">Per-item input and output type.</typeparam>
 /// <typeparam name="TCtx">The type of the context.</typeparam>
 public abstract class BatchStep<T, TCtx> where TCtx : Context
 {

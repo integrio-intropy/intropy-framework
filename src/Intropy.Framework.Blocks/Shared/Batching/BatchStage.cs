@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
-namespace Intropy.Framework.Blocks.BulkLoader.Steps;
+namespace Intropy.Framework.Blocks.Shared.Batching;
 
 /// <summary>
 /// Applies a <see cref="BatchStep{T,TCtx}"/> to a whole batch's current pipeline state:
