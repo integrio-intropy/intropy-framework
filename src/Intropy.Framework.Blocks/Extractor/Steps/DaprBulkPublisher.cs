@@ -31,6 +31,14 @@ namespace Intropy.Framework.Blocks.Extractor.Steps;
 /// carries its own item's trace context (<c>traceparent</c>), put on it when its envelope was
 /// stamped, so each consumer continues the trace of the item it handles.
 /// </para>
+/// <para>
+/// The entries are published raw (the <c>rawPayload</c> request metadata). Otherwise the sidecar
+/// completes each one as a CloudEvent of its own and sets its <c>traceparent</c> to the bulk call's
+/// trace context, so every event of a file would carry the same one. A raw entry reaches the broker
+/// exactly as encoded here, without the <c>pubsubname</c>, <c>topic</c>, <c>traceid</c> and
+/// <c>tracestate</c> attributes the sidecar would add; a Dapr subscriber still reads it as a
+/// CloudEvent, since it is one.
+/// </para>
 /// </remarks>
 /// <typeparam name="TCtx">The type of the context.</typeparam>
 /// <param name="daprClient">The Dapr client used for pub/sub publishing.</param>
@@ -45,6 +53,9 @@ public class DaprBulkPublisher<TCtx>(
     Uri source,
     string type) : CloudEventBatchSendStep<TCtx> where TCtx : Context
 {
+    /// <summary>The bulk call's metadata: publish each entry as it is (see the remarks).</summary>
+    private static readonly Dictionary<string, string> RawPayload = new() { ["rawPayload"] = "true" };
+
     /// <inheritdoc/>
     protected internal override (Uri Source, string Type)? EnvelopeDefaults => (source, type);
 
@@ -87,7 +98,7 @@ public class DaprBulkPublisher<TCtx>(
         try
         {
             response = await daprClient.BulkPublishEventAsync(pubSubName, topicName, published,
-                cancellationToken: ct);
+                new Dictionary<string, string>(RawPayload), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {

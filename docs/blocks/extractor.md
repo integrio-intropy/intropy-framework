@@ -589,6 +589,11 @@ the source and fallback type are completed the same way.
   sidecar has it and the alpha one otherwise.
 - Whether the broker takes the batch in one request, or the sidecar publishes the entries one by
   one, depends on the pub/sub component.
+- The entries are published raw (Dapr's `rawPayload` metadata), so each keeps its own item's trace
+  context. Without it the sidecar sets every entry's `traceparent` to the bulk call's, and all of a
+  file's events would continue one trace. A raw entry reaches the broker as the framework encoded
+  it, without the `pubsubname`, `topic`, `traceid` and `tracestate` attributes the sidecar adds to
+  a single publish; a Dapr subscriber still reads it as a CloudEvent.
 
 For another kind of batch sender, derive from `CloudEventBatchSendStep<TCtx>` and pass it to
 `WithBatchSender`. A failed call is then technical, and overriding `EnvelopeDefaults` with the

@@ -29,6 +29,7 @@ public sealed class DaprBulkPublisherTests
 
     private readonly DaprClient _dapr = Substitute.For<DaprClient>();
     private readonly List<IReadOnlyList<BulkPublishedEvent>> _calls = [];
+    private readonly List<IReadOnlyDictionary<string, string>?> _metadata = [];
 
     public DaprBulkPublisherTests() => Answer(_ => null);
 
@@ -149,6 +150,18 @@ public sealed class DaprBulkPublisherTests
         Assert.Equal(events.Select(e => e[TraceParent]), Assert.Single(_calls).Select(Decode).Select(e => e[TraceParent]));
     }
 
+    [Fact]
+    public async Task PublishesTheEntriesRaw_SoTheSidecarKeepsEachEventsTraceContext()
+    {
+        await Publisher().ExecuteBatchAsync([(Event("order-1"), NewContext()), (Event("order-2"), NewContext())],
+            CancellationToken.None);
+
+        // Without it the sidecar gives every entry the bulk call's traceparent.
+        var metadata = Assert.Single(_metadata);
+        Assert.NotNull(metadata);
+        Assert.Equal("true", metadata["rawPayload"]);
+    }
+
     private DaprBulkPublisher<Context> Publisher() =>
         new(_dapr, "pubsub", "orders.accepted", Source, "orders.fallback");
 
@@ -160,7 +173,11 @@ public sealed class DaprBulkPublisherTests
             .Returns(call =>
             {
                 var entries = call.ArgAt<IReadOnlyList<BulkPublishedEvent>>(2);
-                lock (_calls) _calls.Add(entries);
+                lock (_calls)
+                {
+                    _calls.Add(entries);
+                    _metadata.Add(call.ArgAt<Dictionary<string, string>?>(3));
+                }
                 return Task.FromResult(new BulkPublishResponse<BulkPublishedEvent>(failed(entries) ?? []));
             });
 
