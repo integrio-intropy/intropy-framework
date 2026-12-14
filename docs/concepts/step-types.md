@@ -208,7 +208,10 @@ Batch steps, which handle every item of a batch in one call (the Bulk Loader, an
 `Intropy.Framework.Blocks.Shared.Steps`: `BatchExtractStep` and `BatchSendStep` turn an exception
 into a business failure for every item in the call, and `TechnicalBatchExtractStep` and
 `TechnicalBatchSendStep` into a technical failure. A verdict for one item is still that item's own
-result, of either kind.
+result, of either kind. A debatching extractor's batch sender derives from
+`CloudEventBatchSendStep<TCtx>` (in `Intropy.Framework.Blocks.Extractor.Steps`), a
+`TechnicalBatchSendStep` that can also declare its envelope for the claim check;
+`DaprBulkPublisher<TCtx>` is the built-in one.
 
 !!! warning "Namespace differences"
     The Send pipeline and Extractor have separate step abstractions in different

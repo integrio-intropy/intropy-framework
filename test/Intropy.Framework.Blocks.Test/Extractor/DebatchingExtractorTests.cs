@@ -321,14 +321,60 @@ public sealed class DebatchingExtractorTests : IDisposable
     }
 
     [Fact]
-    public void TheClaimCheckWithABatchSender_IsRejectedWhenBuilt()
+    public void TheClaimCheck_WithABatchSenderThatDeclaresNoEnvelope_IsRejectedWhenBuilt()
     {
         var builder = Builder()
             .WithBatchSender(new RecordingBatchSender())
             .WithClaimCheck(new CountingStore(), ClaimCheckPolicy.Always);
 
         var e = Assert.Throws<InvalidOperationException>(() => builder.Build());
-        Assert.Contains("batch sender", e.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(CloudEventBatchSendStep<Context>), e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheClaimCheck_WithABatchSender_SettlesEachItemsPayloadBeforeTheCall()
+    {
+        var store = new CountingStore();
+        var sender = new EnvelopeBatchSender();
+
+        var run = await Builder().WithBatchSender(sender).WithClaimCheck(store, ClaimCheckPolicy.Always).Build()
+            .Execute(File("a\nb"), FileContext());
+
+        Assert.IsType<StepResult<IReadOnlyList<CloudEvent>>.Success>(run.Result);
+        var sent = Assert.Single(sender.Calls);
+        Assert.Equal(2, sent.Count);
+        Assert.All(sent, e =>
+        {
+            Assert.Null(e.Data);
+            Assert.Equal("urn:example:lines", e.Source!.ToString());
+            var key = Assert.IsType<string>(e[CloudEventExtensionKeys.DataRef]);
+            Assert.Contains(e.Id!, key, StringComparison.Ordinal);
+        });
+        Assert.Equal(2, store.Writes);
+    }
+
+    [Fact]
+    public async Task ABatchSender_GetsEachEventCarryingItsOwnItemsTrace()
+    {
+        var stopped = new ConcurrentBag<Activity>();
+        using var parent = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var trace = parent.TraceId;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name.StartsWith("Intropy.Framework.", StringComparison.Ordinal),
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.TraceId == trace ? ActivitySamplingResult.AllDataAndRecorded : ActivitySamplingResult.None,
+            ActivityStopped = stopped.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        var sender = new RecordingBatchSender();
+
+        await Builder().WithBatchSender(sender).Build().Execute(File("a\nb"), FileContext());
+
+        var items = stopped.Where(s => s.DisplayName == "Pipeline.lines.Process.Item").Select(s => s.Id).ToHashSet();
+        var carried = Assert.Single(sender.Calls).Select(e => (string?)e["traceparent"]).ToList();
+        Assert.Equal(2, items.Count);
+        Assert.Equal(items, carried.ToHashSet());
     }
 
     [Fact]
@@ -445,6 +491,23 @@ public sealed class DebatchingExtractorTests : IDisposable
     private sealed class RecordingBatchSender : BatchSendStep<CloudEvent, Context>
     {
         public List<IReadOnlyList<CloudEvent>> Calls { get; } = [];
+
+        public override Task<IReadOnlyList<StepResult<CloudEvent>>> ExecuteBatchAsync(
+            IReadOnlyList<(CloudEvent Value, Context Context)> entries, CancellationToken ct)
+        {
+            Calls.Add([.. entries.Select(e => e.Value)]);
+            return Task.FromResult<IReadOnlyList<StepResult<CloudEvent>>>(
+                [.. entries.Select(e => (StepResult<CloudEvent>)new StepResult<CloudEvent>.Success(e.Value))]);
+        }
+    }
+
+    private sealed class EnvelopeBatchSender : CloudEventBatchSendStep<Context>
+    {
+        private static readonly Uri Source = new("urn:example:lines");
+
+        public List<IReadOnlyList<CloudEvent>> Calls { get; } = [];
+
+        protected internal override (Uri Source, string Type)? EnvelopeDefaults => (Source, "example.line");
 
         public override Task<IReadOnlyList<StepResult<CloudEvent>>> ExecuteBatchAsync(
             IReadOnlyList<(CloudEvent Value, Context Context)> entries, CancellationToken ct)

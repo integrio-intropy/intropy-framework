@@ -248,9 +248,10 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
     /// <summary>Configures a sender that publishes every item's event in one call. Replaces any sender
     /// configured before, per item or batch.</summary>
     /// <remarks>
-    /// The events reach the batch sender with their id and source port already set. Use a
-    /// <see cref="TechnicalBatchSendStep{T,TCtx}"/> so a failed call keeps the file without raising
-    /// an incident per item. A batch sender cannot be combined with the claim check yet.
+    /// The events reach the batch sender with their id, source port and item's trace context
+    /// (<c>traceparent</c>) already set, and claim-checked when the claim check is on. Derive it from
+    /// <see cref="CloudEventBatchSendStep{TCtx}"/>, so a failed call keeps the file without raising
+    /// an incident per item and the claim check can measure its envelope.
     /// </remarks>
     public DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> WithBatchSender(
         BatchSendStep<CloudEvent, TCtx> sender)
@@ -260,6 +261,17 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
         _sender = null;
         return this;
     }
+
+    /// <summary>Publishes every item's event to a Dapr pub/sub topic in one bulk call
+    /// (<see cref="DaprBulkPublisher{TCtx}"/>). Replaces any sender configured before.</summary>
+    /// <param name="pubSubName">The name of the Dapr pub/sub component.</param>
+    /// <param name="topicName">The topic to publish to.</param>
+    /// <param name="source">The CloudEvent source URI identifying where the data came from.</param>
+    /// <param name="type">The fallback CloudEvent type, used when the serialize step set none.</param>
+    /// <returns>The builder, for chaining.</returns>
+    public DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> WithDaprBulkPublisher(string pubSubName,
+        string topicName, Uri source, string type) =>
+        WithBatchSender(ExtractorEdges.BulkPublisher<TCtx>(_serviceProvider, pubSubName, topicName, source, type));
 
     /// <summary>Configures a batch sender resolved by its concrete type from the service provider.</summary>
     public DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> WithBatchSender<TStep>()
@@ -352,7 +364,7 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
 
     /// <summary>Builds the <see cref="DebatchingExtractor{TBatch,TItem,TOutput,TCtx}"/>.</summary>
     /// <exception cref="InvalidOperationException">A required step is not configured, or the claim
-    /// check is combined with a batch sender.</exception>
+    /// check is combined with a batch sender that declares no envelope.</exception>
     public DebatchingExtractor<TBatch, TItem, TOutput, TCtx> Build()
     {
         if (_deserializer == null)
@@ -371,10 +383,9 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
         if (_businessIncidentRouter == null)
             throw new InvalidOperationException(
                 "Business incident route step must be configured using WithBusinessIncidents()");
-        if (_batchSender != null && _claimStore != null)
-            throw new InvalidOperationException(
-                "The claim check cannot be used with a batch sender yet: set ClaimCheckMode to Never for this " +
-                "component, or publish each item with a per-item sender.");
+        var batchClaimCheck = _batchSender is null
+            ? null
+            : ExtractorEdges.BatchClaimCheck(_batchSender, _claimStore, _claimCheckPolicy, _frameworkOptions);
 
         return new DebatchingExtractor<TBatch, TItem, TOutput, TCtx>(
             _pipelineName,
@@ -393,6 +404,7 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
                 ? null
                 : ExtractorEdges.ClaimChecked(_sender, _claimStore, _claimCheckPolicy, _frameworkOptions),
             _batchSender,
+            batchClaimCheck,
             _idempotencyRecorder,
             _businessIncidentRouter,
             _archive,

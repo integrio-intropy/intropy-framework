@@ -541,7 +541,7 @@ builder.Services.AddExtractor<OrderContext>(
             .WithTransformer<OrderTransformer>()
             .WithSerializer(new CloudEventSerializeStep<OrderPublished, OrderContext>(
                 o => o.Number, o => o.ChangedAt))
-            .WithDaprTopicPublisher("pubsub", "orders", new Uri("urn:example:orders"), "example.order")
+            .WithDaprBulkPublisher("pubsub", "orders", new Uri("urn:example:orders"), "example.order")
             .WithBusinessIncidents(c => c.Metadata[DebatchContextKeys.ItemKey], _ => "orders")
             .WithParallelism(4))
         .On<InvoiceFile, Invoice>(["invoices-in"], (builder, sp) => builder /* one event per file */)),
@@ -565,14 +565,34 @@ run it with `Execute(bytes, context)`.
 | Per item | Validate | `WithValidator` |
 | Per item | Idempotency check (optional) | `WithIdempotency` |
 | Per item | Transform, Serialize | `WithTransformer`, `WithSerializer` |
-| Per item | Send | `WithSender`, `WithDaprTopicPublisher`, … per item; `WithBatchSender` once for all items |
+| Per item | Send | `WithSender`, `WithDaprTopicPublisher`, … per item; `WithDaprBulkPublisher` or `WithBatchSender` once for all items |
 | Per item | Idempotency record, archive incident, route incidents | as for any extractor |
 
 Per-item and batch extractors can be mixed and run in the order they are added. A pipeline has one
 sender, per item or batch: the last one configured wins. A batch step is called once with the items
 still succeeding, and its verdict for each item is that item's own. Use
-`TechnicalBatchExtractStep` (and `TechnicalBatchSendStep`) for a call to a service you run, so an
-outage keeps the file without raising an incident for every item.
+`TechnicalBatchExtractStep` for a call to a service you run, so an outage keeps the file without
+raising an incident for every item.
+
+### Publishing a file's events in one call
+
+A large file published one event at a time makes one call to the sidecar per item.
+`WithDaprBulkPublisher(pubSubName, topicName, source, type)` publishes all of a file's events in one
+bulk call instead, with the same arguments as `WithDaprTopicPublisher`. Each event is the same
+structured CloudEvent a per-item publisher sends: its id, time, data and extensions are kept, and
+the source and fallback type are completed the same way.
+
+- An entry the broker does not take fails only its own item, technically: the file is kept and the
+  next run publishes it again under the same id.
+- A call that fails as a whole, such as an unreachable sidecar, fails every item in it technically.
+  So does a sidecar without bulk publish. The Dapr SDK uses the stable bulk publish API when the
+  sidecar has it and the alpha one otherwise.
+- Whether the broker takes the batch in one request, or the sidecar publishes the entries one by
+  one, depends on the pub/sub component.
+
+For another kind of batch sender, derive from `CloudEventBatchSendStep<TCtx>` and pass it to
+`WithBatchSender`. A failed call is then technical, and overriding `EnvelopeDefaults` with the
+source and type it stamps makes it work with the claim check.
 
 `Debatch` takes the file and its context and returns the items in file order, each a
 `DebatchedItem<TItem>(Value, Key, Metadata)`. The key names the item for a person (a message
@@ -632,14 +652,18 @@ instead, so the same order has the same id in any file, use `.WithEventId((order
   that fails does not stop the items after it.
 - **Archive.** The file is archived once, whatever the number of items: on receipt, or by the first
   item that raises an incident. Every item's incident names the same copy.
-- **Claim check.** Per-item senders are claim-checked as in any extractor. A batch sender cannot be
-  combined with the claim check yet: a route with `WithBatchSender` in a component whose claim
-  check is on (a claim store registered, `ClaimCheckMode` not `Never`) fails when its pipeline is
+- **Claim check.** Each item's payload is claim-checked as in any extractor: inside a per-item
+  sender, or as its own `ClaimCheck` step before a batch sender's call, so the batch carries
+  pointers instead of the large payloads. A batch sender must declare its envelope for that
+  (`CloudEventBatchSendStep.EnvelopeDefaults`; the bulk publisher does). A route with a batch
+  sender that declares none, in a component whose claim check is on, fails when its pipeline is
   built, before any file is listed.
 - **Traces.** The file has one pipeline span (`Pipeline.{component}.Process.{route}`), with the item
   count and how many were published. Each item has its own span under it
   (`Pipeline.{component}.Process.{route}.Item`), and each batch step's call is one span under the
-  file's, linked to every item it carried.
+  file's, linked to every item it carried. An event sent by a batch sender carries its own item's
+  trace context, so each consumer continues the trace of the item it handles; the bulk publisher's
+  `send {topic}` span is linked to them.
 
 ## Related
 

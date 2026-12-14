@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using CloudNative.CloudEvents;
+using Intropy.Framework.Blocks.Common;
 using Intropy.Framework.Blocks.Extractor.Steps;
 using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Blocks.Shared.Batching;
@@ -69,6 +70,7 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
     private readonly ItemEnvelopeStamp<TCtx> _envelopeStamp;
     private readonly SendStep<TCtx>? _sender;
     private readonly BatchSendStep<CloudEvent, TCtx>? _batchSender;
+    private readonly SendStep<TCtx>? _batchClaimCheck;
     private readonly IdempotencyRecordStep<CloudEvent, TCtx>? _idempotencyRecorder;
     private readonly DebatchIncidentTag<CloudEvent, TCtx> _incidentTag = new();
     private readonly BusinessIncidentRouteStep<CloudEvent, TCtx> _businessIncidentRouter;
@@ -91,6 +93,7 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
         SerializeStep<TOutput, TCtx> serializer,
         SendStep<TCtx>? sender,
         BatchSendStep<CloudEvent, TCtx>? batchSender,
+        SendStep<TCtx>? batchClaimCheck,
         IdempotencyRecordStep<CloudEvent, TCtx>? idempotencyRecorder,
         BusinessIncidentRouteStep<CloudEvent, TCtx> businessIncidentRouter,
         ArchivePolicy? archive,
@@ -115,6 +118,7 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
         _envelopeStamp = new ItemEnvelopeStamp<TCtx>(sourcePort);
         _sender = sender;
         _batchSender = batchSender;
+        _batchClaimCheck = batchClaimCheck;
         _idempotencyRecorder = idempotencyRecorder;
         _businessIncidentRouter = businessIncidentRouter;
         _archive = archive;
@@ -200,7 +204,8 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
                 return await run.PerItemAsync(extracted, (entry, i, token) =>
                     FinishAsync(Prepare(entry, token).AddStep(_sender), archiveIncident, run, i), ct);
 
-            var prepared = await run.PerItemAsync(extracted, (entry, _, token) => Prepare(entry, token), ct);
+            var prepared = await run.PerItemAsync(extracted, (entry, i, token) =>
+                CarryTrace(Prepare(entry, token), run.Spans[i]).AddOptionalStep(_batchClaimCheck), ct);
             var sent = await run.BatchAsync(prepared, _batchSender!, ct);
             return await run.PerItemAsync(sent, (entry, i, token) =>
                 FinishAsync(BatchPipeline.Resume(entry.Result, entry.Context, token), archiveIncident, run, i), ct);
@@ -248,6 +253,19 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
             .AddStep(_transformer)
             .AddStep(_serializer)
             .AddStep(_envelopeStamp);
+
+    /// <summary>Puts the item's trace context on its event, so a batch sender, which publishes
+    /// outside the item's span, can still hand each consumer the trace of its own item. Before the
+    /// claim check, which measures the envelope as it is published.</summary>
+    private static async Task<(StepResult<CloudEvent> Result, TCtx Context, CancellationToken CancellationToken)>
+        CarryTrace(Task<(StepResult<CloudEvent> Result, TCtx Context, CancellationToken CancellationToken)> prepared,
+            Activity? itemSpan)
+    {
+        var entry = await prepared;
+        if (entry.Result is StepResult<CloudEvent>.Success { Value: { } cloudEvent })
+            MessagingTelemetry.Propagate(itemSpan, cloudEvent);
+        return entry;
+    }
 
     private async Task<(StepResult<CloudEvent> Result, TCtx Context)> FinishAsync(
         Task<(StepResult<CloudEvent> Result, TCtx Context, CancellationToken CancellationToken)> sent,

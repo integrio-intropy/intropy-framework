@@ -8,6 +8,7 @@ using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Blocks.Shared.Steps.External;
 using Intropy.Framework.Core.Configuration;
+using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Intropy.Framework.Blocks.Extractor;
@@ -97,6 +98,50 @@ internal static class ExtractorEdges
                 "senders declare theirs; override it on a custom sender to make it claim-checkable.");
 
         return new ClaimCheckSend<TCtx>(sender, store, policy, options, envelope);
+    }
+
+    /// <summary>The claim check of a batch sender's items, run on each item before the batch call;
+    /// <see langword="null"/> when the claim check is off.</summary>
+    /// <exception cref="InvalidOperationException">The claim check is on and the batch sender declares
+    /// no envelope to measure.</exception>
+    internal static SendStep<TCtx>? BatchClaimCheck<TCtx>(BatchSendStep<CloudEvent, TCtx> sender,
+        IFileAdapter? store, ClaimCheckPolicy? policy, FrameworkOptions options) where TCtx : Context
+    {
+        if (store is null || policy is null)
+            return null;
+
+        if ((sender as CloudEventBatchSendStep<TCtx>)?.EnvelopeDefaults is not { } envelope)
+            throw new InvalidOperationException(
+                $"The claim check cannot be used with {sender.GetType().Name}: the claim check measures the " +
+                "encoded envelope to decide, and encoding needs the source and type the send step supplies. " +
+                $"Derive the batch sender from {nameof(CloudEventBatchSendStep<TCtx>)} and override " +
+                $"{nameof(CloudEventBatchSendStep<TCtx>.EnvelopeDefaults)}, as {nameof(DaprBulkPublisher<TCtx>)} " +
+                "does, or set ClaimCheckMode to Never for this component.");
+
+        return new ClaimCheckSend<TCtx>(new ClaimCheckOnly<TCtx>(), store, policy, options, envelope);
+    }
+
+    /// <summary>A Dapr bulk publisher, taking the client from the services.</summary>
+    internal static DaprBulkPublisher<TCtx> BulkPublisher<TCtx>(IServiceProvider services, string pubSubName,
+        string topicName, Uri source, string type) where TCtx : Context
+    {
+        ArgumentException.ThrowIfNullOrEmpty(pubSubName);
+        ArgumentException.ThrowIfNullOrEmpty(topicName);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        return new DaprBulkPublisher<TCtx>(DaprClientFrom(services), pubSubName, topicName, source, type);
+    }
+
+    /// <summary>The end of a batch sender's per-item claim check: the item passes on to the batch
+    /// call, so the step is traced as the claim check rather than a send.</summary>
+    private sealed class ClaimCheckOnly<TCtx> : SendStep<TCtx> where TCtx : Context
+    {
+        public override string StepName => "ClaimCheck";
+
+        public override Task<(TechnicalStepResult<CloudEvent> Result, TCtx Context)> ExecuteAsync(CloudEvent input,
+            TCtx context, CancellationToken ct) =>
+            Task.FromResult<(TechnicalStepResult<CloudEvent>, TCtx)>(
+                (new TechnicalStepResult<CloudEvent>.Success(input), context));
     }
 
     private static DaprClient DaprClientFrom(IServiceProvider services) =>
