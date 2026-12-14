@@ -24,8 +24,11 @@ internal sealed class ExtractorPortSweep<TCtx>(
         contextFactory, loggerFactory)
     where TCtx : Context
 {
+    // A debatching route makes each item's context with the factory the file's was made with.
+    private readonly ContextFactory<TCtx> _contextFactory = contextFactory;
+
     protected override ExtractorRun<TCtx> ResolvePipeline(IServiceProvider scope) =>
-        route.Resolve(scope, ComponentName, Port);
+        route.Resolve(scope, ComponentName, Port, _contextFactory);
 
     protected override async Task<StepResult<CloudEvent>> RunPipelineAsync(ExtractorRun<TCtx> pipeline,
         SweptItem item, TCtx context, CancellationToken ct)

@@ -29,7 +29,7 @@ internal sealed class GatewayPipeline<TCtx>(ExtractorRoute<TCtx> route, ContextF
     : GatewayPipeline where TCtx : Context
 {
     public override void Validate(IServiceProvider scope, string componentName, string port) =>
-        _ = route.Resolve(scope, componentName, port);
+        _ = route.Resolve(scope, componentName, port, contextFactory);
 
     public override async Task<StepResult<CloudEvent>> RunAsync(IServiceProvider scope, string componentName,
         string port, ReadOnlyMemory<byte> body, Dictionary<string, string> metadata, string requestId,
@@ -37,7 +37,7 @@ internal sealed class GatewayPipeline<TCtx>(ExtractorRoute<TCtx> route, ContextF
     {
         // The host-owned metadata ends up on the context whatever the component's factory does.
         var context = ContextCreation.Create(contextFactory, metadata, isRetry: false, componentName, requestId);
-        var run = route.Resolve(scope, componentName, port);
+        var run = route.Resolve(scope, componentName, port, contextFactory);
         return await run(body, context, ct);
     }
 }

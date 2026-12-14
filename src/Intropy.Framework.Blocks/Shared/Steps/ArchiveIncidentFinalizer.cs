@@ -30,9 +30,13 @@ namespace Intropy.Framework.Blocks.Shared.Steps;
 /// <param name="payload">The bytes the pipeline received. A finalizer only sees the result of the
 /// step before it, which after a business failure has no value, so the pipeline hands it the input
 /// it started with.</param>
+/// <param name="write">Writes the copy when none was written on receipt, and returns its key; by
+/// default <paramref name="payload"/> is written under the item's own key. The items of one file
+/// share the file's copy (<see cref="SharedArchiveCopy"/>).</param>
 /// <typeparam name="T">The type of the pipeline's result.</typeparam>
 /// <typeparam name="TCtx">The type of the context.</typeparam>
-internal sealed class ArchiveIncidentFinalizer<T, TCtx>(ArchivePolicy policy, ReadOnlyMemory<byte> payload)
+internal sealed class ArchiveIncidentFinalizer<T, TCtx>(ArchivePolicy policy, ReadOnlyMemory<byte> payload,
+    Func<TCtx, CancellationToken, Task<string>>? write = null)
     : Finalizer<T, TCtx> where TCtx : Context
 {
     public override string FinalizerName => "ArchiveIncident";
@@ -53,7 +57,9 @@ internal sealed class ArchiveIncidentFinalizer<T, TCtx>(ArchivePolicy policy, Re
         }
         else
         {
-            key = await ArchiveWriter.WriteAsync(policy, context, payload, ct);
+            key = write is null
+                ? await ArchiveWriter.WriteAsync(policy, context, payload, ct)
+                : await write(context, ct);
         }
 
         var incidentContext = failure.Value.Context is { } existing

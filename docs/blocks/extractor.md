@@ -520,6 +520,127 @@ Each route's pipeline is built for one port at a time, and that port changes two
 The pipelines are named `{component}.Process.{route}`, where the route is its ports, for example
 `orders-extractor.Process.orders-se+orders-no`; an `OnAny` route keeps `{component}.Process`.
 
+## Debatching a file
+
+Some files hold many independent items: a batch of orders, an interchange of many messages. A
+**debatching route** splits each file into its items and publishes one CloudEvent per item, so each
+item is validated, deduplicated, published and, if it fails, raised as an incident on its own.
+Declare it with `OnBatch` (or `OnAnyBatch` for every port) instead of `On`:
+
+```csharp
+builder.Services.AddExtractor<OrderContext>(
+    sources => sources.Port("orders-in").Port("invoices-in"),
+    routes => routes
+        .OnBatch<OrderBatch, Order, OrderPublished>(["orders-in"], (builder, sp) => builder
+            .WithDeserializer<OrderBatchDeserializer>()
+            .Debatch((batch, context) => batch.Orders.Select(order =>
+                new DebatchedItem<Order>(order, Key: order.Number)))
+            .WithBatchExtractor<CustomerLookup>()      // one lookup for every order in the file
+            .WithValidator<OrderValidator>()
+            .WithIdempotency((order, _) => order.Number, (order, _) => order.ChangedAt)
+            .WithTransformer<OrderTransformer>()
+            .WithSerializer(new CloudEventSerializeStep<OrderPublished, OrderContext>(
+                o => o.Number, o => o.ChangedAt))
+            .WithDaprTopicPublisher("pubsub", "orders", new Uri("urn:example:orders"), "example.order")
+            .WithBusinessIncidents(c => c.Metadata[DebatchContextKeys.ItemKey], _ => "orders")
+            .WithParallelism(4))
+        .On<InvoiceFile, Invoice>(["invoices-in"], (builder, sp) => builder /* one event per file */)),
+    (metadata, isRetry) => new OrderContext(metadata, isRetry));
+```
+
+`OnBatch<TBatch, TItem, TOutput>` is typed on the whole file (`TBatch`, what the deserializer
+produces), one item (`TItem`), and an item's published payload (`TOutput`). The port rules are those
+of `On`, and the two kinds of route can be mixed for different ports. Outside hosting, build one with
+`DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx>.Create(name, services, contextFactory)` and
+run it with `Execute(bytes, context)`.
+
+### The steps
+
+| Runs | Step | Builder method |
+|---|---|---|
+| Per file | Archive on receipt (optional) | configuration |
+| Per file | Deserialize the file | `WithDeserializer` |
+| Per file | Split into items | `Debatch` |
+| Per item | Extract (optional) | `WithExtractor` per item, `WithBatchExtractor` once for all items |
+| Per item | Validate | `WithValidator` |
+| Per item | Idempotency check (optional) | `WithIdempotency` |
+| Per item | Transform, Serialize | `WithTransformer`, `WithSerializer` |
+| Per item | Send | `WithSender`, `WithDaprTopicPublisher`, … per item; `WithBatchSender` once for all items |
+| Per item | Idempotency record, archive incident, route incidents | as for any extractor |
+
+Per-item and batch extractors can be mixed and run in the order they are added. A pipeline has one
+sender, per item or batch: the last one configured wins. A batch step is called once with the items
+still succeeding, and its verdict for each item is that item's own. Use
+`TechnicalBatchExtractStep` (and `TechnicalBatchSendStep`) for a call to a service you run, so an
+outage keeps the file without raising an incident for every item.
+
+`Debatch` takes the file and its context and returns the items in file order, each a
+`DebatchedItem<TItem>(Value, Key, Metadata)`. The key names the item for a person (a message
+reference, an order number); the metadata is added to the item's context. A problem that belongs to
+one item, such as a segment that does not parse, belongs on the item itself (an errors list on
+`TItem`), so the validator fails that item and the rest go on. An exception from `Debatch`, or a
+deserializer failure, is one incident for the whole file, as in a single-event extractor.
+
+### Each item's context
+
+Each item runs in a context of its own, made by the component's context factory from a copy of the
+file's metadata (file name, source port, received time), the item's metadata over it, and:
+
+| Key | Value |
+|---|---|
+| `debatch_item_index` | The item's position in the file, from 0 |
+| `debatch_item_key` | The item's key, when it has one |
+| `debatch_item_count` | How many items the file has |
+| `debatch_event_id` | The id the item's event is published with |
+
+Idempotency, incidents and every step see the item's context. An item's incident also carries
+its index, key and the item count, so it says which part of the file it is about.
+
+### What happens to the file
+
+The items' results fold into the file's one result, which decides what the sweep does with it:
+
+| Items | The file is | `intropy.sweep.outcome` |
+|---|---|---|
+| Any item aborted (the run was interrupted) | kept | `interrupted` |
+| Any item not done: a technical failure, or a business failure that is to be tried again | kept | `failed` |
+| Every item done, some raised incidents | completed | `rejected` |
+| Every item a duplicate | completed | `duplicate` |
+| Otherwise, including a file with no items | completed | `completed` |
+
+An item is done when it was published, was a duplicate, or raised an incident that is not to be
+tried again. A file with no items is completed with a warning.
+
+A kept file is run again in full on the next run. Its items are published again with **the same
+event ids** they had the first time, so a consumer that keys on the CloudEvent id can tell a
+republished item from a new one; with idempotency configured, the items already published are
+duplicates instead. The id is derived from the component, the port, the file's name and content, and
+the item's position, so a file with other content or another name gets other ids, and a source that
+delivers the same file twice publishes its items twice. To derive the id from a business key
+instead, so the same order has the same id in any file, use `.WithEventId((order, _) => order.Number)`.
+
+!!! note "Incidents on a retried file"
+    An item's business failure that is to be tried again (`Retriable = true`, the default for an
+    exception in a business step) raises its incident and keeps the file, so it raises it again on
+    every run until the item succeeds. Return a failure with `Retriable: false` for a verdict on the
+    data, and use a technical step for a dependency that can be down.
+
+### Ordering, archive and traces
+
+- **Ordering.** Items are processed in parallel up to `WithParallelism` (1 by default), and a batch
+  step always gets them in file order. At 1, items are also published in file order, but an item
+  that fails does not stop the items after it.
+- **Archive.** The file is archived once, whatever the number of items: on receipt, or by the first
+  item that raises an incident. Every item's incident names the same copy.
+- **Claim check.** Per-item senders are claim-checked as in any extractor. A batch sender cannot be
+  combined with the claim check yet: a route with `WithBatchSender` in a component whose claim
+  check is on (a claim store registered, `ClaimCheckMode` not `Never`) fails when its pipeline is
+  built, before any file is listed.
+- **Traces.** The file has one pipeline span (`Pipeline.{component}.Process.{route}`), with the item
+  count and how many were published. Each item has its own span under it
+  (`Pipeline.{component}.Process.{route}.Item`), and each batch step's call is one span under the
+  file's, linked to every item it carried.
+
 ## Related
 
 - [Transactional Integration](transactional-integration.md) — the two-pipeline alternative

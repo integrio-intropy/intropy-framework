@@ -203,6 +203,13 @@ takes either. Both are named `Extract` in traces. Pick the base class by what a 
 
 One step can't return both kinds: split a lookup that needs both into two steps.
 
+Batch steps, which handle every item of a batch in one call (the Bulk Loader, an extractor's
+[debatching route](../blocks/extractor.md#debatching-a-file)), have the same pair, in
+`Intropy.Framework.Blocks.Shared.Steps`: `BatchExtractStep` and `BatchSendStep` turn an exception
+into a business failure for every item in the call, and `TechnicalBatchExtractStep` and
+`TechnicalBatchSendStep` into a technical failure. A verdict for one item is still that item's own
+result, of either kind.
+
 !!! warning "Namespace differences"
     The Send pipeline and Extractor have separate step abstractions in different
     namespaces. `DeserializeStep` in both takes `ReadOnlyMemory<byte>`. Import the

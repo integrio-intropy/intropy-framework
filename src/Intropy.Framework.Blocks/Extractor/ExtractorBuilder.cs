@@ -322,11 +322,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     /// <exception cref="InvalidOperationException">Thrown when no <see cref="SendStep{TCtx}"/> is registered in the service provider.</exception>
     public ExtractorBuilder<TInput, TOutput, TCtx> WithSenderFromServices()
     {
-        _sender = _serviceProvider.GetService<SendStep<TCtx>>()
-                  ?? throw new InvalidOperationException(
-                      $"{nameof(SendStep<TCtx>)}<{typeof(TCtx).Name}> is not registered in the service provider. " +
-                      $"Please register it using services.AddSingleton<{nameof(SendStep<TCtx>)}<{typeof(TCtx).Name}>>(...) " +
-                      $"with a sender implementation (e.g. {nameof(DaprTopicPublisher<TCtx>)}).");
+        _sender = ExtractorEdges.SenderFromServices<TCtx>(_serviceProvider);
         return this;
     }
 
@@ -349,16 +345,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
         Uri source,
         string type)
     {
-        ArgumentException.ThrowIfNullOrEmpty(pubSubName);
-        ArgumentException.ThrowIfNullOrEmpty(topicName);
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentException.ThrowIfNullOrEmpty(type);
-
-        var daprClient = _serviceProvider.GetService<DaprClient>()
-                         ?? throw new InvalidOperationException(
-                             $"{nameof(DaprClient)} is not registered in the service provider. Please register it using services.AddDaprClient().");
-
-        _sender = new DaprTopicPublisher<TCtx>(daprClient, pubSubName, topicName, source, type);
+        _sender = ExtractorEdges.TopicPublisher<TCtx>(_serviceProvider, pubSubName, topicName, source, type);
         return this;
     }
 
@@ -387,17 +374,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
         string type,
         Func<IServiceProvider, HttpClient> httpClientFactory)
     {
-        ArgumentException.ThrowIfNullOrEmpty(appId);
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentException.ThrowIfNullOrEmpty(type);
-        ArgumentNullException.ThrowIfNull(httpClientFactory);
-
-        var daprClient = _serviceProvider.GetService<DaprClient>()
-                         ?? throw new InvalidOperationException(
-                             $"{nameof(DaprClient)} is not registered in the service provider. Please register it using services.AddDaprClient().");
-
-        var httpClient = httpClientFactory(_serviceProvider);
-        _sender = new DaprServiceInvoker<TCtx>(daprClient, httpClient, appId, source, type);
+        _sender = ExtractorEdges.ServiceInvoker<TCtx>(_serviceProvider, appId, source, type, httpClientFactory);
         return this;
     }
 
@@ -413,14 +390,8 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
     public ExtractorBuilder<TInput, TOutput, TCtx> WithBusinessIncidents(
         Func<TCtx, string> messageIdExtractor, Func<TCtx, string> subjectExtractor)
     {
-        var businessIncidentServiceClient = _serviceProvider.GetService<IBusinessIncidentServiceClient>() ??
-                                            throw new InvalidOperationException(
-                                                $"{nameof(IBusinessIncidentServiceClient)} is not registered in the service provider. Please register it using services.AddBusinessIncidentServiceClient() or register your own implementation.");
-
-        _businessIncidentRouter =
-            new ExternalBusinessIncidentRouter<CloudEvent, TCtx>(businessIncidentServiceClient,
-                _frameworkOptions, messageIdExtractor, subjectExtractor, defaultValueFactory: () => new CloudEvent());
-
+        _businessIncidentRouter = ExtractorEdges.IncidentRouter(_serviceProvider, _frameworkOptions,
+            messageIdExtractor, subjectExtractor);
         return this;
     }
 
@@ -449,29 +420,8 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
         Func<TInput, string>? hashGenerator = null,
         IdempotencyScope scope = IdempotencyScope.Route)
     {
-        ArgumentNullException.ThrowIfNull(idExtractor);
-        ArgumentNullException.ThrowIfNull(dateExtractor);
-        if (scope == IdempotencyScope.Route && _sourcePort is { } port)
-        {
-            var recordId = idExtractor;
-            idExtractor = (input, context) => $"{port}:{recordId(input, context)}";
-        }
-
-        var client = _serviceProvider.GetService<IIdempotencyServiceClient>()
-                     ?? throw new InvalidOperationException(
-                         $"{nameof(IIdempotencyServiceClient)} is not registered in the service provider. Please register it using services.AddPipelineIdempotencyService() or register your own implementation.");
-
-        // Create the checker step
-        var checker =
-            new ExternalIdempotencyChecker<TInput, TCtx>(client, _frameworkOptions, idExtractor, dateExtractor,
-                hashGenerator);
-
-        // Create the finalizer step
-        var recorder = new ExternalIdempotencyRecorder<CloudEvent, TCtx>(client, _frameworkOptions);
-
-        // Configure both steps
-        _idempotencyChecker = checker;
-        _idempotencyRecorder = recorder;
+        (_idempotencyChecker, _idempotencyRecorder) = ExtractorEdges.Idempotency(_serviceProvider,
+            _frameworkOptions, _sourcePort, idExtractor, dateExtractor, hashGenerator, scope);
         return this;
     }
 
@@ -599,7 +549,7 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
         // Composed inside the source-port stamp so the port extension is on the envelope before it is
         // measured: it is part of what the broker is handed, so it is part of what counts towards the
         // threshold.
-        var sender = ClaimChecked(_sender);
+        var sender = ExtractorEdges.ClaimChecked(_sender, _claimStore, _claimCheckPolicy, _frameworkOptions);
 
         return new Extractor<TInput, TOutput, TCtx>(
             _pipelineName,
@@ -615,25 +565,5 @@ public class ExtractorBuilder<TInput, TOutput, TCtx> where TCtx : Context
             _businessIncidentRouter,
             _archive
         );
-    }
-
-    /// <summary><paramref name="sender"/> wrapped in the configured claim check, or unchanged when
-    /// none is configured.</summary>
-    /// <exception cref="InvalidOperationException">A claim check is configured on a sender that
-    /// declares no envelope attributes. It fails here rather than at the first oversized payload,
-    /// which could be days into a deployment.</exception>
-    private SendStep<TCtx> ClaimChecked(SendStep<TCtx> sender)
-    {
-        if (_claimStore is null || _claimCheckPolicy is null)
-            return sender;
-
-        if (sender.EnvelopeDefaults is not { } envelope)
-            throw new InvalidOperationException(
-                $"WithClaimCheck() cannot be used with {sender.GetType().Name}: the claim check measures the " +
-                "encoded envelope to decide, and encoding needs the source and type the send step supplies, " +
-                $"but {nameof(SendStep<TCtx>)}.{nameof(SendStep<TCtx>.EnvelopeDefaults)} is null. The built-in " +
-                "senders declare theirs; override it on a custom sender to make it claim-checkable.");
-
-        return new ClaimCheckSend<TCtx>(sender, _claimStore, _claimCheckPolicy, _frameworkOptions, envelope);
     }
 }

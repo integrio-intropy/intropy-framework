@@ -26,10 +26,12 @@ internal sealed class ItemRunner : IDisposable
     private readonly Activity? _caller;
     private readonly Activity?[] _spans;
     private readonly bool[] _ended;
+    private readonly ActivityContext _batchParent;
 
     private ItemRunner(string pipelineName, ILogger logger, int degreeOfParallelism, int count,
-        IReadOnlyList<ActivityContext>? parents)
+        IReadOnlyList<ActivityContext>? parents, ActivityContext batchParent)
     {
+        _batchParent = batchParent;
         _pipelineName = pipelineName;
         _logger = logger;
         _degreeOfParallelism = degreeOfParallelism;
@@ -58,13 +60,15 @@ internal sealed class ItemRunner : IDisposable
     /// <param name="count">How many items the run has.</param>
     /// <param name="parents">The span to trace each item under, one per item; a
     /// <see langword="default"/> entry, or no list at all, traces the item under the current span.</param>
+    /// <param name="batchParent">The span each batch step's call is traced under; by default each call
+    /// starts a trace of its own (see <see cref="BatchStepTracing"/>).</param>
     internal static ItemRunner Start(string pipelineName, ILogger logger, int degreeOfParallelism, int count,
-        IReadOnlyList<ActivityContext>? parents = null)
+        IReadOnlyList<ActivityContext>? parents = null, ActivityContext batchParent = default)
     {
         if (parents is not null && parents.Count != count)
             throw new ArgumentException($"Expected one parent per item ({count}), got {parents.Count}.",
                 nameof(parents));
-        return new ItemRunner(pipelineName, logger, degreeOfParallelism, count, parents);
+        return new ItemRunner(pipelineName, logger, degreeOfParallelism, count, parents, batchParent);
     }
 
     /// <summary>
@@ -95,7 +99,7 @@ internal sealed class ItemRunner : IDisposable
     internal Task<(StepResult<T> Result, TCtx Context, CancellationToken CancellationToken)[]> BatchAsync<T, TCtx>(
         (StepResult<T> Result, TCtx Context, CancellationToken CancellationToken)[] items, BatchStep<T, TCtx> step,
         CancellationToken ct) where TCtx : Context =>
-        BatchStage.ApplyAsync(items, step, ct, _spans);
+        BatchStage.ApplyAsync(items, step, ct, _spans, _batchParent);
 
     /// <summary>Ends the span of item <paramref name="index"/> with its final result.</summary>
     internal void Complete<T>(int index, StepResult<T> result)
