@@ -574,26 +574,36 @@ still succeeding, and its verdict for each item is that item's own. Use
 `TechnicalBatchExtractStep` for a call to a service you run, so an outage keeps the file without
 raising an incident for every item.
 
-### Publishing a file's events in one call
+### Publishing a file's events in bulk
 
 A large file published one event at a time makes one call to the sidecar per item.
-`WithDaprBulkPublisher(pubSubName, topicName, source, type)` publishes all of a file's events in one
-bulk call instead, with the same arguments as `WithDaprTopicPublisher`. Each event is the same
-structured CloudEvent a per-item publisher sends: its id, time, data and extensions are kept, and
-the source and fallback type are completed the same way.
+`WithDaprBulkPublisher(pubSubName, topicName, source, type)` publishes a file's events in bulk calls
+instead, with the same arguments as `WithDaprTopicPublisher`. Each event is the same structured
+CloudEvent a per-item publisher sends: its id, time, data and extensions are kept, and the source and
+fallback type are completed the same way.
 
-- An entry the broker does not take fails only its own item, technically: the file is kept and the
-  next run publishes it again under the same id.
-- A call that fails as a whole, such as an unreachable sidecar, fails every item in it technically.
-  So does a sidecar without bulk publish. The Dapr SDK uses the stable bulk publish API when the
-  sidecar has it and the alpha one otherwise.
-- Whether the broker takes the batch in one request, or the sidecar publishes the entries one by
-  one, depends on the pub/sub component.
-- The entries are published raw (Dapr's `rawPayload` metadata), so each keeps its own item's trace
-  context. Without it the sidecar sets every entry's `traceparent` to the bulk call's, and all of a
-  file's events would continue one trace. A raw entry reaches the broker as the framework encoded
-  it, without the `pubsubname`, `topic`, `traceid` and `tracestate` attributes the sidecar adds to
-  a single publish; a Dapr subscriber still reads it as a CloudEvent.
+- **Calls.** The events go out in file order, in as few calls as fit within `maxBulkBytes` (an
+  optional argument, 128 KiB by default). Each event counts its encoded size plus 512 bytes for the
+  fields the broker adds. The limit is also passed to the component as `maxBulkPubBytes`. Keep it
+  within the broker's batch size: Azure Service Bus sends a call as one batch, which fails as a whole
+  when it is too large. An event too large for any call fails on its own, technically; turn on the
+  claim check for large items.
+- **Order.** Service Bus keeps a call's order. A component without bulk publish of its own, such as
+  RabbitMQ, has the sidecar publish a call's entries separately, up to 100 at a time, so their order
+  is not kept, even with `WithParallelism(1)`. The broker still gets one publish per event; what
+  bulk saves is the calls from the app to the sidecar.
+- **Failures.** A call that fails, such as one with an unreachable sidecar, fails every item in it
+  technically, and the calls after it still go out. The file is kept. The sidecar fails the whole
+  call whenever any of its entries failed (Dapr 1.19), so on RabbitMQ some of a failed call's
+  events may already be on the topic. The next run publishes them again under the same ids, even
+  with `WithIdempotency`, since their items were not done: a consumer that keys on the event id
+  tells them apart. A sidecar without bulk publish fails every call. The Dapr SDK uses the stable
+  bulk publish API when the sidecar has it and the alpha one otherwise.
+- **Traces.** The entries are published raw (Dapr's `rawPayload` metadata), so each keeps its own
+  item's trace context. Without it the sidecar gives each entry a trace context of its own under the
+  bulk call, and no consumer would continue its item's trace. A raw entry reaches the broker as the
+  framework encoded it, without the `pubsubname`, `topic`, `traceid` and `tracestate` attributes the
+  sidecar adds to a single publish; a Dapr subscriber still reads it as a CloudEvent.
 
 For another kind of batch sender, derive from `CloudEventBatchSendStep<TCtx>` and pass it to
 `WithBatchSender`. A failed call is then technical, and overriding `EnvelopeDefaults` with the
@@ -654,7 +664,8 @@ instead, so the same order has the same id in any file, use `.WithEventId((order
 
 - **Ordering.** Items are processed in parallel up to `WithParallelism` (1 by default), and a batch
   step always gets them in file order. At 1, items are also published in file order, but an item
-  that fails does not stop the items after it.
+  that fails does not stop the items after it. The bulk publisher keeps file order only on a
+  component that publishes a call as one batch (see [Publishing a file's events in bulk](#publishing-a-files-events-in-bulk)).
 - **Archive.** The file is archived once, whatever the number of items: on receipt, or by the first
   item that raises an incident. Every item's incident names the same copy.
 - **Claim check.** Each item's payload is claim-checked as in any extractor: inside a per-item
@@ -667,8 +678,9 @@ instead, so the same order has the same id in any file, use `.WithEventId((order
   count and how many were published. Each item has its own span under it
   (`Pipeline.{component}.Process.{route}.Item`), and each batch step's call is one span under the
   file's, linked to every item it carried. An event sent by a batch sender carries its own item's
-  trace context, so each consumer continues the trace of the item it handles; the bulk publisher's
-  `send {topic}` span is linked to them.
+  trace context, so each consumer continues the trace of the item it handles. Each of the bulk
+  publisher's calls is a `send {topic}` span linked to the items it carries, with
+  `messaging.batch.message_count` and `intropy.batch.failed_count`.
 
 ## Related
 

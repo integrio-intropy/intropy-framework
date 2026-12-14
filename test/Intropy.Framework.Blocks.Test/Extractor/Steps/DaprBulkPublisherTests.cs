@@ -64,8 +64,9 @@ public sealed class DaprBulkPublisherTests
     }
 
     [Fact]
-    public async Task AnEntryTheBrokerDoesNotTake_FailsOnlyItsOwnItem_Technically()
+    public async Task AFailedEntryTheSidecarReports_FailsOnlyItsOwnItem_Technically()
     {
+        // The SDK's contract. Dapr 1.19 reports none: when any entry fails it fails the whole call.
         Answer(entries => [new BulkPublishResponseFailedEntry<BulkPublishedEvent>(
             new BulkPublishEntry<BulkPublishedEvent>("1", entries[1], "application/cloudevents+json",
                 new Dictionary<string, string>()), "broker full")]);
@@ -82,17 +83,98 @@ public sealed class DaprBulkPublisherTests
     }
 
     [Fact]
-    public async Task ACallThatFails_IsATechnicalFailureOfEveryItem()
+    public async Task AFailedCall_FailsEveryItemInIt_AndTheNextCallsStillGoOut()
     {
-        _dapr.BulkPublishEventAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<BulkPublishedEvent>>(),
-                Arg.Any<Dictionary<string, string>>(), Arg.Any<CancellationToken>())
-            .ThrowsAsync(new DaprException("sidecar unavailable"));
+        var calls = 0;
+        Answer(_ => ++calls == 1 ? throw new DaprException("sidecar unavailable") : null);
+        var events = Enumerable.Range(1, 4).Select(i => Event($"order-{i}")).ToList();
 
-        var results = await Publisher().ExecuteBatchAsyncInternal(
-            [(Event("order-1"), NewContext()), (Event("order-2"), NewContext())], CancellationToken.None);
+        var results = await Publisher(maxBulkBytes: 2 * Size(events[0])).ExecuteBatchAsyncInternal(
+            [.. events.Select(e => (e, NewContext()))], CancellationToken.None);
 
-        Assert.All(results, r => Assert.Contains("sidecar unavailable",
-            Assert.IsType<StepResult<CloudEvent>.TechnicalFailure>(r).Value.Description, StringComparison.Ordinal));
+        Assert.Equal(2, _calls.Count);
+        Assert.All(results.Take(2), r =>
+        {
+            var failure = Assert.IsType<StepResult<CloudEvent>.TechnicalFailure>(r).Value.Description;
+            Assert.Contains("sidecar unavailable", failure, StringComparison.Ordinal);
+            Assert.Contains("may have been published", failure, StringComparison.Ordinal);
+        });
+        Assert.All(results.Skip(2), r => Assert.IsType<StepResult<CloudEvent>.Success>(r));
+    }
+
+    [Fact]
+    public async Task SplitsTheEventsIntoCallsWithinTheLimit_InFileOrder()
+    {
+        var events = Enumerable.Range(1, 5).Select(i => Event($"order-{i}")).ToList();
+
+        var results = await Publisher(maxBulkBytes: 2 * Size(events[0]) + 1).ExecuteBatchAsync(
+            [.. events.Select(e => (e, NewContext()))], CancellationToken.None);
+
+        Assert.All(results, r => Assert.IsType<StepResult<CloudEvent>.Success>(r));
+        Assert.Equal([2, 2, 1], _calls.Select(c => c.Count));
+        Assert.Equal(events.Select(e => e.Id), _calls.SelectMany(c => c).Select(Decode).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task PassesTheLimitToTheComponent_AsMaxBulkPubBytes()
+    {
+        await Publisher(maxBulkBytes: 100_000).ExecuteBatchAsync([(Event("order-1"), NewContext())],
+            CancellationToken.None);
+
+        Assert.Equal("100000", Assert.Single(_metadata)!["maxBulkPubBytes"]);
+    }
+
+    [Fact]
+    public async Task AnEventTooLargeForAnyCall_FailsOnItsOwn_AndTheOthersArePublished()
+    {
+        var small = Event("order-1");
+        var large = Event("order-2", data: new { OrderId = "ORD-2", Lines = new string('x', 4_000) });
+
+        var results = await Publisher(maxBulkBytes: 2 * Size(small)).ExecuteBatchAsync(
+            [(small, NewContext()), (large, NewContext()), (Event("order-3"), NewContext())], CancellationToken.None);
+
+        Assert.IsType<StepResult<CloudEvent>.Success>(results[0]);
+        var failure = Assert.IsType<StepResult<CloudEvent>.TechnicalFailure>(results[1]).Value.Description;
+        Assert.Contains(large.Id!, failure, StringComparison.Ordinal);
+        Assert.Contains("claim check", failure, StringComparison.Ordinal);
+        Assert.IsType<StepResult<CloudEvent>.Success>(results[2]);
+        Assert.Equal(["order-1", "order-3"], _calls.SelectMany(c => c).Select(Decode).Select(e => e.Subject));
+    }
+
+    [Fact]
+    public void ALimitThatTakesNoEvent_IsRefused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => Publisher(maxBulkBytes: DaprBulkPublisher.EntryAllowance));
+
+    [Fact]
+    public async Task EachCallIsASendSpan_WithItsMessageAndFailedCount()
+    {
+        using var testSource = new ActivitySource($"bulk-publisher-test-{Guid.NewGuid()}");
+        var stopped = new List<Activity>();
+        var trace = default(ActivityTraceId);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source == testSource || source.Name == "Intropy.Framework.Blocks",
+            Sample = (ref options) => options.Source == testSource || options.TraceId == trace
+                ? ActivitySamplingResult.AllDataAndRecorded
+                : ActivitySamplingResult.None,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var calls = 0;
+        Answer(_ => ++calls == 2 ? throw new DaprException("sidecar unavailable") : null);
+        var events = Enumerable.Range(1, 3).Select(i => Event($"order-{i}")).ToList();
+
+        using (var root = testSource.StartActivity("test")!)
+        {
+            trace = root.TraceId;
+            await Publisher(maxBulkBytes: 2 * Size(events[0])).ExecuteBatchAsync(
+                [.. events.Select(e => (e, NewContext()))], CancellationToken.None);
+        }
+
+        var sends = stopped.Where(s => s.DisplayName == "send orders.accepted").OrderBy(s => s.StartTimeUtc).ToList();
+        Assert.Equal([2, 1], sends.Select(s => s.GetTagItem("messaging.batch.message_count")));
+        Assert.Equal([0, 1], sends.Select(s => s.GetTagItem("intropy.batch.failed_count")));
+        Assert.Equal([ActivityStatusCode.Unset, ActivityStatusCode.Error], sends.Select(s => s.Status));
     }
 
     [Fact]
@@ -146,6 +228,7 @@ public sealed class DaprBulkPublisherTests
         Assert.Equal(ActivityKind.Producer, send.Kind);
         Assert.Equal(root.SpanId, send.ParentSpanId);
         Assert.Equal(2, send.GetTagItem("messaging.batch.message_count"));
+        Assert.Equal(0, send.GetTagItem("intropy.batch.failed_count"));
         Assert.Equal(items.Select(i => i.SpanId), send.Links.Select(l => l.Context.SpanId));
         Assert.Equal(events.Select(e => e[TraceParent]), Assert.Single(_calls).Select(Decode).Select(e => e[TraceParent]));
     }
@@ -156,14 +239,23 @@ public sealed class DaprBulkPublisherTests
         await Publisher().ExecuteBatchAsync([(Event("order-1"), NewContext()), (Event("order-2"), NewContext())],
             CancellationToken.None);
 
-        // Without it the sidecar gives every entry the bulk call's traceparent.
+        // Without it the sidecar gives every entry a trace context of its own under the bulk call.
         var metadata = Assert.Single(_metadata);
         Assert.NotNull(metadata);
         Assert.Equal("true", metadata["rawPayload"]);
     }
 
-    private DaprBulkPublisher<Context> Publisher() =>
-        new(_dapr, "pubsub", "orders.accepted", Source, "orders.fallback");
+    private DaprBulkPublisher<Context> Publisher(int maxBulkBytes = DaprBulkPublisher.DefaultMaxBulkBytes) =>
+        new(_dapr, "pubsub", "orders.accepted", Source, "orders.fallback", maxBulkBytes);
+
+    /// <summary>What an event counts against a call's limit: its size encoded as the publisher
+    /// completes it, plus the allowance.</summary>
+    private static int Size(CloudEvent cloudEvent)
+    {
+        EnvelopeCompletion.Apply(cloudEvent, Source, "orders.fallback");
+        return CloudEventFormat.Formatter.EncodeStructuredModeMessage(cloudEvent, out _).Length +
+               DaprBulkPublisher.EntryAllowance;
+    }
 
     /// <summary>Answers each bulk call with the entries <paramref name="failed"/> picks, recording the
     /// call.</summary>

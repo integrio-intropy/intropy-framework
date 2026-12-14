@@ -8,12 +8,19 @@ namespace Intropy.Framework.Blocks.Extractor.Steps;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The SDK sends an entry as <c>application/cloudevents+json</c> only when it is a
-/// <see cref="Dapr.CloudEvent"/>; anything else goes as <c>application/json</c> or
-/// <c>application/octet-stream</c>, and the sidecar wraps it in an envelope of its own. Its
+/// The SDK serializes each bulk entry itself, and gives it the content type
+/// <c>application/cloudevents+json</c> only when it is a <see cref="Dapr.CloudEvent"/>; anything
+/// else goes as <c>application/json</c> or <c>application/octet-stream</c>. The entries are published
+/// raw, so the sidecar does not touch them, but it passes that content type on to the component: Azure
+/// Service Bus, for one, sets it on the message, and it is how a consumer that does not use Dapr
+/// tells a structured CloudEvent from plain JSON. (RabbitMQ sends every message as
+/// <c>text/plain</c>, and a Dapr subscriber reads any content type but a binary one as a
+/// CloudEvent.)
+/// </para>
+/// <para>
 /// <see cref="Dapr.CloudEvent"/> has no place for the data, the extensions or, written as-is, the
 /// time, so this subclass carries every attribute the formatter wrote except the three the base
-/// always writes (source, type, subject) as extension data. The sidecar then sees the same event a
+/// always writes (source, type, subject) as extension data. The broker then gets the same event a
 /// per-item publisher sends.
 /// </para>
 /// <para>

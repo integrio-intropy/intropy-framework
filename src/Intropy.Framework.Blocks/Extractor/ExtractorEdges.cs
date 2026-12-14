@@ -123,13 +123,14 @@ internal static class ExtractorEdges
 
     /// <summary>A Dapr bulk publisher, taking the client from the services.</summary>
     internal static DaprBulkPublisher<TCtx> BulkPublisher<TCtx>(IServiceProvider services, string pubSubName,
-        string topicName, Uri source, string type) where TCtx : Context
+        string topicName, Uri source, string type, int maxBulkBytes) where TCtx : Context
     {
         ArgumentException.ThrowIfNullOrEmpty(pubSubName);
         ArgumentException.ThrowIfNullOrEmpty(topicName);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrEmpty(type);
-        return new DaprBulkPublisher<TCtx>(DaprClientFrom(services), pubSubName, topicName, source, type);
+        return new DaprBulkPublisher<TCtx>(DaprClientFrom(services), pubSubName, topicName, source, type,
+            maxBulkBytes);
     }
 
     /// <summary>The end of a batch sender's per-item claim check: the item passes on to the batch

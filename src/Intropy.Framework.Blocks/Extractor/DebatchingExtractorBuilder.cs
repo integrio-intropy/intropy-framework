@@ -262,16 +262,21 @@ public class DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> where TCtx
         return this;
     }
 
-    /// <summary>Publishes every item's event to a Dapr pub/sub topic in one bulk call
-    /// (<see cref="DaprBulkPublisher{TCtx}"/>). Replaces any sender configured before.</summary>
+    /// <summary>Publishes the items' events to a Dapr pub/sub topic in bulk calls of at most
+    /// <paramref name="maxBulkBytes"/> each (<see cref="DaprBulkPublisher{TCtx}"/>). Replaces any
+    /// sender configured before.</summary>
     /// <param name="pubSubName">The name of the Dapr pub/sub component.</param>
     /// <param name="topicName">The topic to publish to.</param>
     /// <param name="source">The CloudEvent source URI identifying where the data came from.</param>
     /// <param name="type">The fallback CloudEvent type, used when the serialize step set none.</param>
+    /// <param name="maxBulkBytes">The most bytes one call carries, counting each event's encoded size
+    /// plus <see cref="DaprBulkPublisher.EntryAllowance"/>; it is also passed to the component as
+    /// <c>maxBulkPubBytes</c>. Keep it within the broker's batch size.</param>
     /// <returns>The builder, for chaining.</returns>
     public DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> WithDaprBulkPublisher(string pubSubName,
-        string topicName, Uri source, string type) =>
-        WithBatchSender(ExtractorEdges.BulkPublisher<TCtx>(_serviceProvider, pubSubName, topicName, source, type));
+        string topicName, Uri source, string type, int maxBulkBytes = DaprBulkPublisher.DefaultMaxBulkBytes) =>
+        WithBatchSender(ExtractorEdges.BulkPublisher<TCtx>(_serviceProvider, pubSubName, topicName, source, type,
+            maxBulkBytes));
 
     /// <summary>Configures a batch sender resolved by its concrete type from the service provider.</summary>
     public DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> WithBatchSender<TStep>()
