@@ -334,6 +334,22 @@ public class SourceSweepSemanticsTests
             _inbox.TelemetryOf = m => failure(m) is { } e ? throw e : new SweepItemTelemetry();
     }
 
+    [Theory]
+    [InlineData(null, "item")]
+    [InlineData("message", "message")]
+    public async Task AnItem_IsSettledAsTheKindItsSourceSays_ElseAsAnItem(string? kind, string settledAs)
+    {
+        _inbox.ItemKind = kind;
+        _inbox.Add("a", "ok");
+        using var tracing = new TraceCapture();
+
+        await tracing.WithinJobAsync(() => SweepAsync(_ => SweepOutcome.Consumed));
+
+        var item = Assert.Single(tracing.Items());
+        var settled = Assert.Single(tracing.All(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == item.SpanId);
+        Assert.Equal(settledAs, settled.GetTagItem("intropy.item.kind"));
+    }
+
     private Task<RunSummary> SweepAsync(Func<SweptItem, SweepOutcome> handle, CancellationToken ct = default)
     {
         var sweep = new InboxSourcePort("inbox", _inbox)
@@ -369,6 +385,12 @@ public class SourceSweepSemanticsTests
             Assert.NotNull(job);
             LinkedTo = job.TraceId;
             return await sweep();
+        }
+
+        public List<Activity> All()
+        {
+            lock (_stopped)
+                return [.. _stopped];
         }
 
         public List<Activity> Items()

@@ -39,9 +39,11 @@ public abstract class SweptItem
     /// a file's name. The framework adds the source port and the pickup time itself.</summary>
     public virtual IReadOnlyDictionary<string, string> Metadata => NoMetadata;
 
-    /// <summary>What the item is, for its completion span's <c>intropy.item.kind</c>: a file, a
-    /// row; <c>item</c> for a source the framework does not know.</summary>
-    internal virtual string Kind => "item";
+    /// <summary>What the item is, for its completion span's <c>intropy.item.kind</c>: <c>file</c>,
+    /// <c>row</c>, <c>message</c>; <c>item</c> for a source that does not say. A kind of source
+    /// written outside the framework overrides it with what its items are, such as <c>message</c> for
+    /// a queue's messages, so its completions are counted with the framework's own.</summary>
+    protected internal virtual string Kind => "item";
 
     /// <summary>Set by the component's handler when it routed a business incident for the item
     /// instead of handling it, so its completion span says <c>rejected</c>.</summary>
