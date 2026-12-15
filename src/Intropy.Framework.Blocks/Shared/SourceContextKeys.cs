@@ -21,6 +21,14 @@ public static class SourceContextKeys
     public const string SourcePort = "source_port";
 
     /// <summary>
+    /// The item's identity in its source (<c>SweptItem.Id</c>): a file's name, a message's id, the
+    /// range a polled read covers. The framework sets it for every swept item, next to
+    /// <see cref="SourcePort"/>, before any step runs, whatever kind of source the port is; the
+    /// archive names an item's copy by it when the item carries no more specific identity.
+    /// </summary>
+    public const string SourceItem = "source_item";
+
+    /// <summary>
     /// When the framework picked the item up: the moment the sweep created the context, before the
     /// item's content is read and before any step runs. Formatted as a UTC ISO 8601 round-trip
     /// timestamp (<c>"O"</c>), so <see cref="DateTimeOffset.TryParse(string, IFormatProvider, System.Globalization.DateTimeStyles, out DateTimeOffset)"/>
@@ -50,7 +58,9 @@ public static class SourceContextKeys
     /// The idempotency key of an item read from a polled source with a cursor (such as a database
     /// query with a delta): <c>{source port}:{from}:{to}</c>, the range the item covers. The framework
     /// pins the range before the item is sent, so a run that reads it again after a failure produces
-    /// the same key. Absent for a source without a cursor (a full export), which needs none.
+    /// the same key. Absent for a source without a cursor (a full export), which needs none. A source
+    /// whose items keep their identity across deliveries sets it too, such as a Service Bus source:
+    /// <c>{source port}:{message id}</c>.
     /// </summary>
     /// <remarks>
     /// Read it with <c>WithSourceIdempotency</c> on the extractor and send pipeline builders. It is

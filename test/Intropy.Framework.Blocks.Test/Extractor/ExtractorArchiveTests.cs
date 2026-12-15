@@ -162,6 +162,21 @@ public class ExtractorArchiveTests
         Assert.Equal(_store.Files.Single().Key, context.Metadata[ArchiveContextKeys.Ref]);
     }
 
+    // A message or a polled read has no file name: the source item every sweep sets names the copy.
+    [Fact]
+    public async Task OnReceipt_AnItemWithoutAFileName_IsArchivedUnderItsSourceItem()
+    {
+        var context = new Context(new Dictionary<string, string>
+        {
+            [SourceContextKeys.SourceItem] = "msg-1",
+            [SourceContextKeys.ReceivedAt] = ReceivedAt
+        });
+
+        await Build(ArchiveMode.OnReceipt).Execute(Input("accept"), context, ct: CancellationToken.None);
+
+        Assert.StartsWith("orders/2026/10/28/msg-1", Assert.Single(_store.Files).Key, StringComparison.Ordinal);
+    }
+
     // The copy written on receipt is the one the incident names: one payload, one write.
     [Fact]
     public async Task OnReceipt_AnIncidentReusesTheCopyWrittenOnReceipt()
