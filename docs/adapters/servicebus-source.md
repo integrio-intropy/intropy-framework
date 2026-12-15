@@ -26,7 +26,7 @@ the system's own topic, where loaders subscribe as they do to any other.
 ```csharp
 using Intropy.Framework.Adapters.ServiceBus;
 
-services.AddServiceBusSourcePort("product-availability", configuration);
+services.AddServiceBusSourcePort("orders", configuration);
 ```
 
 `AddServiceBusSourcePort` reads `Ports:<port>`, registers the source, and declares the port as the
@@ -35,14 +35,14 @@ does for a file port. When the port is declared elsewhere (the sources of a comp
 register only the source and declare the port as a `ServiceBusSourcePort`:
 
 ```csharp
-services.AddServiceBusSource("product-availability",
-    configuration.GetSection("Ports:product-availability"));
+services.AddServiceBusSource("orders",
+    configuration.GetSection("Ports:orders"));
 services.AddExtractor(
-    sources => sources.Port(new ServiceBusSourcePort("product-availability")),
-    routes => routes.On<byte[], byte[]>(["product-availability"], ConfigurePipeline));
+    sources => sources.Port(new ServiceBusSourcePort("orders")),
+    routes => routes.On<byte[], byte[]>(["orders"], ConfigurePipeline));
 ```
 
-A port declared by name alone (`sources.Port("product-availability")`) is a file port. Routes,
+A port declared by name alone (`sources.Port("orders")`) is a file port. Routes,
 pipelines and the job are unchanged.
 
 ## Configuration
@@ -51,11 +51,11 @@ The port's section holds only what differs between environments:
 
 ```json
 "Ports": {
-  "product-availability": {
+  "orders": {
     "Kind": "ServiceBus",
     "FullyQualifiedNamespace": "contoso.servicebus.windows.net",
-    "TopicName": "productavailability",
-    "SubscriptionName": "stock-status-extractor"
+    "TopicName": "orders",
+    "SubscriptionName": "orders-extractor"
   }
 }
 ```
@@ -150,8 +150,8 @@ their own after the source, a class derived from `ServiceBusReceiver` that overr
 `ServiceBusModelFactory.ServiceBusReceivedMessage`:
 
 ```csharp
-services.AddServiceBusSourcePort("product-availability", configuration);
-services.AddKeyedSingleton<ServiceBusReceiver>("product-availability", fakeReceiver);
+services.AddServiceBusSourcePort("orders", configuration);
+services.AddKeyedSingleton<ServiceBusReceiver>("orders", fakeReceiver);
 ```
 
 The real `ServiceBusClient` and `ServiceBusReceiver` are only asynchronously disposable: a test that
