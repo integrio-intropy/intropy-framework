@@ -31,6 +31,9 @@ public sealed class Inbox
     /// <summary>When set, what the inbox's items say they are; else the framework's default.</summary>
     public string? ItemKind { get; set; }
 
+    /// <summary>When set, the delivery attempt the inbox's items say they are; else none.</summary>
+    public long? ItemAttempt { get; set; }
+
     public Inbox Add(string id, string body, string batch = "b-1")
     {
         _messages.Add(new InboxMessage(id, body, batch));
@@ -80,7 +83,7 @@ public sealed record InboxSourcePort(string Name, Inbox Inbox) : SourcePort(Name
             source.Inbox.IdOf is { } idOf ? idOf(entry)! : entry.Id;
 
         protected override InboxItem CreateItem(InboxMessage entry, IServiceProvider scope) =>
-            new(entry, Port, scope, source.Inbox.ItemKind);
+            new(entry, Port, scope, source.Inbox.ItemKind, source.Inbox.ItemAttempt);
 
         protected override Task CompleteAsync(InboxItem item, SweepOutcome outcome)
         {
@@ -94,11 +97,14 @@ public sealed record InboxSourcePort(string Name, Inbox Inbox) : SourcePort(Name
                 : new() { SpanTags = new Dictionary<string, object?> { ["inbox.batch"] = entry.Batch } };
     }
 
-    private sealed class InboxItem(InboxMessage message, string port, IServiceProvider services, string? kind)
-        : SweptItem(message.Id, port, services)
+    private sealed class InboxItem(InboxMessage message, string port, IServiceProvider services, string? kind,
+        long? attempt) : SweptItem(message.Id, port, services)
     {
         // What a source's items are, for their completion span: a queue's are messages.
         protected override string Kind => kind ?? base.Kind;
+
+        // Which delivery this is, for a source that counts them: a queue's delivery count.
+        protected override long? Attempt => attempt ?? base.Attempt;
 
         public override IReadOnlyDictionary<string, string> Metadata { get; } =
             new Dictionary<string, string> { [BatchKey] = message.Batch };

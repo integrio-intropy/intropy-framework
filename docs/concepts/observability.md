@@ -171,7 +171,7 @@ When the host completes a unit of work, it writes one `Item.Settled` span. The n
 - a swept file, polled row or message (from a Service Bus source port)
 - a gateway request
 
-A kind of source written outside the framework names its kind by overriding `SweptItem.Kind`, else it is `item`. The span is written by the same rule that completes the unit. A unit gets no completion span if it isn't completed: left for redelivery, left for the next run, interrupted, or answered `503`. It stays open until a completion rule times out.
+A kind of source written outside the framework names its kind by overriding `SweptItem.Kind`, else it is `item`, and its delivery attempt by overriding `SweptItem.Attempt`. The span is written by the same rule that completes the unit. A unit gets no completion span if it isn't completed: left for redelivery, left for the next run, interrupted, or answered `503`. It stays open until a completion rule times out.
 
 | Unit (`intropy.item.kind`) | Completed when | `intropy.item.outcome` |
 |---|---|---|
@@ -182,7 +182,7 @@ A kind of source written outside the framework names its kind by overriding `Swe
 
 - **Parent:** the span is a child of the unit's own root span: the consumer `process {topic}` span, the swept item's `process {port}` span, or the gateway request's span. That root span always exists, even for an unrouted message, which has no pipeline span.
 - **Status:** always `Ok`. A business rejection is completed, because it is acknowledged and routed to the incident service, and business incidents stay out of error alerting.
-- **Attempt:** a consumed message's completion span (not a swept one's) also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. It is the message's `retrycount` extension plus one.
+- **Attempt:** a message's completion span also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. For a consumed message it is the message's `retrycount` extension plus one; for a swept message, the delivery count its source reports (a Service Bus message's). A kind of source written outside the framework reports it by overriding `SweptItem.Attempt`. Files and rows have none.
 - **Cancelled results:** a pipeline that ends `Cancelled` counts as a `duplicate`. That is how the idempotency check ends a duplicate, so a step of your own that cancels on purpose is reported the same way.
 
 An extractor and the loaders that consume its events share a trace, because the trace context travels with the event. So one trace can hold several completion spans, one per service. Scope a completion rule to the service whose completion it waits for: the extractor's own service for "the extractor is done", and the loader's service for "the whole flow is done".
