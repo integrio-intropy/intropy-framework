@@ -227,8 +227,8 @@ alone decides. A full export sets no key and needs no idempotency.
 
 ## Context and payload
 
-The message's context metadata has `source_port` and `received_at` (as for files, but no
-`file_name`), `sql.rowCount`, and with a delta `sql.watermark.from` and `sql.watermark.to`
+The message's context metadata has `source_port`, `source_item` and `received_at` (as for files, but
+no `file_name`), `sql.rowCount`, and with a delta `sql.watermark.from` and `sql.watermark.to`
 (`SqlContextKeys`). The payload is the rows as a JSON array (`byte[]`), one object per row and one
 property per column; the component's deserialize step maps it to its own DTO. Every column needs a
 distinct name: alias computed columns.

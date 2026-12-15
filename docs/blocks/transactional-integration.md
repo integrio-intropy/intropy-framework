@@ -103,7 +103,7 @@ builder.Services.AddTransactionalIntegration<OrderContext>(
     opts => { /* as above */ });
 ```
 
-The factory is called once per source file (metadata holds `file_name`, `source_port` and `received_at`) and once per message
+The factory is called once per source file (metadata holds `file_name`, `source_item`, `source_port` and `received_at`) and once per message
 (metadata holds what the receive side propagated, plus the message id; `isRetry` is set on
 redelivery). Register `ISendPipeline<OrderContext>`; the receive side is registered for you.
 
@@ -117,7 +117,9 @@ for the next run and fails the run (exit 1). Each file gets a fresh `Context` wi
 its metadata under `SourceContextKeys.FileName` (`"file_name"`), the port it was swept from under
 `SourceContextKeys.SourcePort` (`"source_port"`), and when the sweep picked it up under
 `SourceContextKeys.ReceivedAt` (`"received_at"`, a UTC ISO 8601 round-trip timestamp, stamped
-before the file is read). All three travel with the message, so send-side steps can read them.
+before the file is read). The item's identity in its source is also under
+`SourceContextKeys.SourceItem` (`"source_item"`), set for every kind of source: for a file, its name.
+All of them travel with the message, so send-side steps can read them.
 Because a redelivery restores the metadata the file was published with, `received_at` is the same
 on every delivery of a message — unlike the time at send. It is not carried across a re-sweep: a
 file that failed before reaching the queue stays in the source and is stamped afresh next run. The framework also records the port as a CloudEvent extension of its own

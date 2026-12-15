@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Azure Service Bus source port for the Intropy.Framework pipeline framework: each run of a job receives a queue's or a subscription's messages in peek-lock and completes each one once handled.</Description>
+    <PackageTags>intropy;pipeline;integration;framework;adapters;servicebus;azure</PackageTags>
+  </PropertyGroup>
+
+  <!-- The Azure SDK is referenced here and nowhere else: only components that read Service Bus
+       reference this package, so Core, Blocks, Adapters and Hosting stay free of it. -->
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Intropy.Framework.Hosting\Intropy.Framework.Hosting.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -334,6 +334,38 @@ public class SourceSweepSemanticsTests
             _inbox.TelemetryOf = m => failure(m) is { } e ? throw e : new SweepItemTelemetry();
     }
 
+    [Theory]
+    [InlineData(null, "item")]
+    [InlineData("message", "message")]
+    public async Task AnItem_IsSettledAsTheKindItsSourceSays_ElseAsAnItem(string? kind, string settledAs)
+    {
+        _inbox.ItemKind = kind;
+        _inbox.Add("a", "ok");
+        using var tracing = new TraceCapture();
+
+        await tracing.WithinJobAsync(() => SweepAsync(_ => SweepOutcome.Consumed));
+
+        var item = Assert.Single(tracing.Items());
+        var settled = Assert.Single(tracing.All(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == item.SpanId);
+        Assert.Equal(settledAs, settled.GetTagItem("intropy.item.kind"));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(3L, 3L)]
+    public async Task AnItem_IsSettledWithTheAttemptItsSourceSays_ElseWithNone(long? attempt, long? settledWith)
+    {
+        _inbox.ItemAttempt = attempt;
+        _inbox.Add("a", "ok");
+        using var tracing = new TraceCapture();
+
+        await tracing.WithinJobAsync(() => SweepAsync(_ => SweepOutcome.Consumed));
+
+        var item = Assert.Single(tracing.Items());
+        var settled = Assert.Single(tracing.All(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == item.SpanId);
+        Assert.Equal(settledWith, (long?)settled.GetTagItem("intropy.item.attempt"));
+    }
+
     private Task<RunSummary> SweepAsync(Func<SweptItem, SweepOutcome> handle, CancellationToken ct = default)
     {
         var sweep = new InboxSourcePort("inbox", _inbox)
@@ -369,6 +401,12 @@ public class SourceSweepSemanticsTests
             Assert.NotNull(job);
             LinkedTo = job.TraceId;
             return await sweep();
+        }
+
+        public List<Activity> All()
+        {
+            lock (_stopped)
+                return [.. _stopped];
         }
 
         public List<Activity> Items()

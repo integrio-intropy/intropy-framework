@@ -226,7 +226,7 @@ public sealed class SweepItemRunner
                     if (completed != outcome)
                         return completed;
                     ItemSettlement.Record(activity, item.Kind,
-                        HostingMetrics.OutcomeName(completed, item.IncidentRouted));
+                        HostingMetrics.OutcomeName(completed, item.IncidentRouted), item.Attempt);
                     return new ItemResult(completed, item.IncidentRouted);
                 case SweepOutcome.Aborted when ct.IsCancellationRequested:
                     return SweepOutcome.Aborted;

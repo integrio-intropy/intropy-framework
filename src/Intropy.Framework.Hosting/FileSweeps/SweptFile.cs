@@ -22,7 +22,7 @@ public sealed class SweptFile : SweptItem
     }
 
     /// <inheritdoc />
-    internal override string Kind => ItemSettlement.Kinds.File;
+    protected internal override string Kind => ItemSettlement.Kinds.File;
 
     /// <summary>The file's name in the source; the item's <see cref="SweptItem.Id"/>.</summary>
     public string Name => Id;
