@@ -74,7 +74,7 @@ The port's section holds only what differs between environments:
 
 Set the namespace or the connection string, and the queue or the topic and subscription: anything
 else, an unknown setting, or a value that does not parse fails the component at start-up, naming the
-setting and never its value.
+setting and never its value. A blank value is not set, so it keeps its default.
 
 The queue or the subscription, with its filter and its maximum delivery count, is someone else's to
 create: the source only receives from it. Declare the port with `PortRef.DefineExternal` in the
@@ -90,12 +90,14 @@ it, because Service Bus keeps its own place.
 | Order | The order Service Bus delivers in, with no guarantee (no sessions): a message delivered again may come after newer ones |
 | After `Consumed` or `Duplicate` | The message is completed, and Service Bus removes it |
 | After a failure or an interruption | Nothing: the lock runs out, Service Bus delivers the message again, counting the delivery, and dead-letters it at the entity's maximum delivery count |
+| A failed message back in the same run | Not handled again: once its lock runs out, a long run may receive it again, but the next run handles it. Receiving it still counts a delivery |
 | A business incident | The item is consumed (the incident is delivered), so the message is completed |
-| Crash after publishing, before completion | The next run handles the message again, with the same message id and idempotency key: `WithSourceIdempotency` drops it, and so does a loader keyed on the event id |
+| Crash after publishing, before completion | The next run handles the message again, with the same sequence number and so the same idempotency key: `WithSourceIdempotency` drops it |
+| Duplicates | Checked by sequence number, which Service Bus gives every message and keeps on every delivery. The message id is the sender's and need not be unique (a business key on every update, say), so it is not used: a sender's resend of the same message has a new sequence number, and the entity's duplicate detection is what drops it |
 | Item id | The message id; `seq:<sequence number>` for a message its sender gave none |
 
 A failed message is not abandoned: an abandoned message goes straight back to the entity, and the
-same run would receive it again until it is dead-lettered. Nothing raises a business incident for a
+same run would receive it again at once, counting a delivery each time, until it is dead-lettered. Nothing raises a business incident for a
 dead-lettered message, which has failed technically on every delivery: alert on the entity's
 dead-letter count.
 
@@ -104,8 +106,8 @@ dead-letter count.
 A message is locked from the moment it is received, and the messages of a batch are handled one
 after another, so the last of a batch has the least time left. Before a message is handled, a lock
 that runs out within `LockRenewalThreshold` is renewed. A message whose lock is lost, or cannot be
-renewed now (Service Bus busy or unreachable), is skipped and logged, and Service Bus delivers it
-again. So the limit is one item: handling that outlasts the lock fails the completion, and the
+renewed now (Service Bus busy or unreachable), fails its item without being handled: the run counts
+it as failed, so it does not end as a clean run, and Service Bus delivers it again. So the limit is one item: handling that outlasts the lock fails the completion, and the
 message is delivered again; keep an item's handling well within the entity's lock duration. With a
 lock duration of 30 seconds or less, the default threshold renews every message before it is
 handled; lower it to save the round trip.
@@ -117,8 +119,8 @@ locks run out; the next run receives them then.
 
 The message's context metadata has `source_port`, `source_item` (the message id, which the archive
 names the received copy by) and `received_at` (as for files, but no `file_name`),
-`source_idempotency_key` (`<port>:<message id>`, which `WithSourceIdempotency` reads), and from the
-message (`ServiceBusContextKeys`):
+`source_idempotency_key` (`<port>:<sequence number>`, which `WithSourceIdempotency` reads), and from
+the message (`ServiceBusContextKeys`):
 
 | Key | Value |
 |---|---|
@@ -127,7 +129,7 @@ message (`ServiceBusContextKeys`):
 | `servicebus.enqueuedTime` | When Service Bus accepted it (ISO 8601) |
 | `servicebus.deliveryCount` | How many times it has been delivered, this time included |
 | `servicebus.subject`, `servicebus.correlationId` | When the sender set them |
-| `servicebus.properties.<name>` | Each application property, spelt as the sender spelt it: a time as ISO 8601, binary as base64, anything else as invariant text |
+| `servicebus.properties.<name>` | Each application property, spelt as the sender spelt it: a time as ISO 8601, binary as base64, anything else as invariant text. A property with a blank name is left out |
 
 The payload is the message's body (`byte[]`), untouched; the component's deserialize step reads it.
 
@@ -138,7 +140,7 @@ Each message is its own trace, as a swept file is. Its span has `messaging.syste
 `messaging.operation.type` (`process`), `messaging.message.id`, `messaging.destination.name`,
 `messaging.destination.subscription.name` (for a subscription),
 `messaging.servicebus.message.delivery_count` and `server.address` (the namespace); its completion
-is settled as a `message`.
+is settled as a `message`, with its delivery count as `intropy.item.attempt`.
 
 ## Testing a component
 

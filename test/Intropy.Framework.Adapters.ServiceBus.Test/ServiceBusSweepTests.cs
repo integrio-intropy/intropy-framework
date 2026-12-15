@@ -97,7 +97,8 @@ public sealed class ServiceBusSweepTests : IDisposable
     [InlineData(ServiceBusFailureReason.MessageLockLost)]
     [InlineData(ServiceBusFailureReason.ServiceBusy)]
     [InlineData(ServiceBusFailureReason.ServiceCommunicationProblem)]
-    public async Task AMessageWhoseLockCannotBeRenewed_IsSkipped_AndTheOthersAreHandled(ServiceBusFailureReason reason)
+    public async Task AMessageWhoseLockCannotBeRenewed_FailsWithoutBeingHandled_AndTheOthersAreHandled(
+        ServiceBusFailureReason reason)
     {
         _receiver.Add(Messages.Received("lost", lockedFor: TimeSpan.FromSeconds(1)), Messages.Received("held"));
         _receiver.RenewFailures["lost"] = reason;
@@ -110,8 +111,62 @@ public sealed class ServiceBusSweepTests : IDisposable
         });
 
         Assert.Equal(["held"], handled);
-        Assert.Equal(new RunSummary(1, 0, 0), summary);
+        Assert.Equal(new RunSummary(1, 1, 0), summary);
         Assert.Equal(["held"], _receiver.Completed);
+    }
+
+    [Fact]
+    public async Task AMessageThatFailed_IsNotHandledAgain_WhenItComesBackInTheSameRun()
+    {
+        // Its lock ran out during the run, so Service Bus delivered it again.
+        _receiver.Add(Messages.Received("a", sequenceNumber: 5), Messages.Received("b"),
+            Messages.Received("a", sequenceNumber: 5, deliveryCount: 2));
+        var handled = new List<string>();
+
+        var summary = await SweepAsync(item =>
+        {
+            handled.Add(item.Id);
+            return item.Id == "a" ? SweepOutcome.Failed : SweepOutcome.Consumed;
+        });
+
+        Assert.Equal(["a", "b"], handled);
+        Assert.Equal(new RunSummary(1, 1, 0), summary);
+        Assert.Equal(["b"], _receiver.Completed);
+    }
+
+    [Fact]
+    public async Task MessagesWithTheSameMessageId_AreKeptApartByTheirSequenceNumbers()
+    {
+        // A sender may use a business key as the message id, on every update.
+        _receiver.Add(Messages.Received("sku-1", sequenceNumber: 1), Messages.Received("sku-1", sequenceNumber: 2));
+        var keys = new List<string>();
+
+        var summary = await SweepAsync(item =>
+        {
+            keys.Add(item.Metadata["source_idempotency_key"]);
+            return SweepOutcome.Consumed;
+        });
+
+        Assert.Equal(new RunSummary(2, 0, 0), summary);
+        Assert.Equal(["orders:1", "orders:2"], keys);
+    }
+
+    [Fact]
+    public async Task AnApplicationPropertyWithoutAName_IsLeftOut()
+    {
+        _receiver.Add(Messages.Received("a", properties: new Dictionary<string, object> { [" "] = "x", ["kind"] = "update" }));
+        SweptItem? swept = null;
+
+        var summary = await SweepAsync(item =>
+        {
+            swept = item;
+            return SweepOutcome.Consumed;
+        });
+
+        Assert.Equal(new RunSummary(1, 0, 0), summary);
+        Assert.Equal("update", swept!.Metadata["servicebus.properties.kind"]);
+        Assert.DoesNotContain(swept.Metadata.Keys, k => k.StartsWith("servicebus.properties.", StringComparison.Ordinal)
+                                                       && k != "servicebus.properties.kind");
     }
 
     [Fact]
@@ -156,7 +211,7 @@ public sealed class ServiceBusSweepTests : IDisposable
         Assert.Equal(new Dictionary<string, string>
         {
             ["servicebus.messageId"] = "a",
-            ["source_idempotency_key"] = "orders:a",
+            ["source_idempotency_key"] = "orders:42",
             ["servicebus.sequenceNumber"] = "42",
             ["servicebus.enqueuedTime"] = "2026-12-15T08:59:00.0000000+00:00",
             ["servicebus.deliveryCount"] = "2",
@@ -185,11 +240,11 @@ public sealed class ServiceBusSweepTests : IDisposable
         Assert.Equal(new RunSummary(1, 0, 0), summary);
         Assert.Equal("seq:7", swept!.Id);
         Assert.Equal("seq:7", swept.Metadata["servicebus.messageId"]);
-        Assert.Equal("orders:seq:7", swept.Metadata["source_idempotency_key"]);
+        Assert.Equal("orders:7", swept.Metadata["source_idempotency_key"]);
     }
 
     [Fact]
-    public async Task EachMessage_IsTracedWithItsMessagingTags_AndSettledAsAMessage()
+    public async Task EachMessage_IsTracedWithItsMessagingTags_AndSettledAsAMessageOnItsDelivery()
     {
         _receiver.Add(Messages.Received("a", deliveryCount: 3));
         var stopped = new List<Activity>();
@@ -217,6 +272,7 @@ public sealed class ServiceBusSweepTests : IDisposable
         Assert.Equal(3, item.GetTagItem("messaging.servicebus.message.delivery_count"));
         var settled = Assert.Single(spans, s => s.DisplayName == "Item.Settled" && s.ParentSpanId == item.SpanId);
         Assert.Equal("message", settled.GetTagItem("intropy.item.kind"));
+        Assert.Equal(3L, settled.GetTagItem("intropy.item.attempt"));
     }
 
     [Fact]

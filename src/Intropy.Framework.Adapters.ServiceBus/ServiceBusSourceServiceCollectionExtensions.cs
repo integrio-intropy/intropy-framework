@@ -163,7 +163,8 @@ public static class ServiceBusSourceServiceCollectionExtensions
 
     private static int Integer(IConfigurationSection section, string key, int fallback, string location)
     {
-        if (section[key] is not { } text)
+        // A blank value is not set, as for text.
+        if (section[key] is not { } text || string.IsNullOrWhiteSpace(text))
             return fallback;
         return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
             ? value
@@ -172,7 +173,8 @@ public static class ServiceBusSourceServiceCollectionExtensions
 
     private static TimeSpan Duration(IConfigurationSection section, string key, TimeSpan fallback, string location)
     {
-        if (section[key] is not { } text)
+        // A blank value is not set, as for text.
+        if (section[key] is not { } text || string.IsNullOrWhiteSpace(text))
             return fallback;
         return TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var value)
             ? value
@@ -212,7 +214,7 @@ public static class ServiceBusSourceServiceCollectionExtensions
         {
             try
             {
-                serverAddress = ServiceBusConnectionStringProperties.Parse(options.ConnectionString)
+                serverAddress = ServiceBusConnectionStringProperties.Parse(options.ConnectionString!.Trim())
                     .FullyQualifiedNamespace ?? throw new FormatException();
             }
             catch (Exception e) when (e is FormatException or ArgumentException)
@@ -224,14 +226,16 @@ public static class ServiceBusSourceServiceCollectionExtensions
         else
             serverAddress = options.FullyQualifiedNamespace!.Trim();
 
+        // Checked trimmed, so used trimmed: options given in code may carry spaces that
+        // configuration's would have lost.
         return new ServiceBusSourceOptions
         {
             Kind = ServiceBusSourceOptions.ServiceBusKind,
-            FullyQualifiedNamespace = options.FullyQualifiedNamespace,
-            ConnectionString = options.ConnectionString,
-            QueueName = hasQueue ? options.QueueName : null,
-            TopicName = hasQueue ? null : options.TopicName,
-            SubscriptionName = hasQueue ? null : options.SubscriptionName,
+            FullyQualifiedNamespace = hasNamespace ? options.FullyQualifiedNamespace!.Trim() : null,
+            ConnectionString = hasConnectionString ? options.ConnectionString!.Trim() : null,
+            QueueName = hasQueue ? options.QueueName!.Trim() : null,
+            TopicName = hasQueue ? null : options.TopicName!.Trim(),
+            SubscriptionName = hasQueue ? null : options.SubscriptionName!.Trim(),
             ReceiveBatchSize = options.ReceiveBatchSize,
             MaxWaitTime = options.MaxWaitTime,
             MaxMessagesPerRun = options.MaxMessagesPerRun,

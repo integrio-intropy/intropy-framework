@@ -85,6 +85,25 @@ public class ServiceBusSourceRegistrationTests
     }
 
     [Theory]
+    [InlineData("ReceiveBatchSize")]
+    [InlineData("MaxMessagesPerRun")]
+    [InlineData("MaxWaitTime")]
+    [InlineData("LockRenewalThreshold")]
+    public void ABlankNumberOrDuration_KeepsItsDefault(string setting)
+    {
+        _settings[$"Ports:orders:{setting}"] = " ";
+
+        using var provider = Register();
+
+        var options = provider.GetRequiredKeyedService<ServiceBusSourceOptions>("orders");
+        var defaults = new ServiceBusSourceOptions();
+        Assert.Equal(defaults.ReceiveBatchSize, options.ReceiveBatchSize);
+        Assert.Equal(defaults.MaxMessagesPerRun, options.MaxMessagesPerRun);
+        Assert.Equal(defaults.MaxWaitTime, options.MaxWaitTime);
+        Assert.Equal(defaults.LockRenewalThreshold, options.LockRenewalThreshold);
+    }
+
+    [Theory]
     [InlineData("RootPath")]
     [InlineData("CursorStore")]
     public void EverySettingTheHostWrites_IsAccepted(string setting)
@@ -199,6 +218,25 @@ public class ServiceBusSourceRegistrationTests
             new ServiceBusSourceOptions { FullyQualifiedNamespace = "example.servicebus.windows.net", QueueName = "q", ReceiveBatchSize = 0 }));
         services.AddServiceBusSource("orders",
             new ServiceBusSourceOptions { FullyQualifiedNamespace = "example.servicebus.windows.net", QueueName = "q" });
+    }
+
+    [Fact]
+    public void OptionsGivenInCode_AreUsedTrimmed()
+    {
+        var services = new ServiceCollection();
+        services.AddServiceBusSource("orders", new ServiceBusSourceOptions
+        {
+            FullyQualifiedNamespace = " example.servicebus.windows.net ",
+            TopicName = " orders ",
+            SubscriptionName = " loader "
+        });
+
+        using var provider = services.BuildServiceProvider();
+
+        var options = provider.GetRequiredKeyedService<ServiceBusSourceOptions>("orders");
+        Assert.Equal("example.servicebus.windows.net", options.FullyQualifiedNamespace);
+        Assert.Equal("orders", options.TopicName);
+        Assert.Equal("loader", options.SubscriptionName);
     }
 
     private void UseConnectionString()

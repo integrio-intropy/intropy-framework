@@ -22,9 +22,12 @@ public sealed class ServiceBusItem : SweptItem
             [ServiceBusContextKeys.SequenceNumber] = message.SequenceNumber.ToString(CultureInfo.InvariantCulture),
             [ServiceBusContextKeys.EnqueuedTime] = message.EnqueuedTime.ToString("O", CultureInfo.InvariantCulture),
             [ServiceBusContextKeys.DeliveryCount] = message.DeliveryCount.ToString(CultureInfo.InvariantCulture),
-            // The same on every delivery of the message: WithSourceIdempotency drops one published
-            // before (a run that crashed between publishing and completing).
-            [SourceContextKeys.IdempotencyKey] = $"{port}:{Id}"
+            // The sequence number: Service Bus gives every message its own, the same on every
+            // delivery, so WithSourceIdempotency drops one published before (a run that crashed
+            // between publishing and completing). The message id is the sender's, and need not be
+            // unique (a business key on every update, say).
+            [SourceContextKeys.IdempotencyKey] =
+                string.Create(CultureInfo.InvariantCulture, $"{port}:{message.SequenceNumber}")
         };
         if (!string.IsNullOrEmpty(message.Subject))
             metadata[ServiceBusContextKeys.Subject] = message.Subject;
@@ -32,7 +35,9 @@ public sealed class ServiceBusItem : SweptItem
             metadata[ServiceBusContextKeys.CorrelationId] = message.CorrelationId;
         foreach (var (name, value) in message.ApplicationProperties)
         {
-            if (value is not null)
+            // A property without a name has no key: it is left out rather than failing a message
+            // whose body is fine on every delivery.
+            if (value is not null && !string.IsNullOrWhiteSpace(name))
                 metadata[ServiceBusContextKeys.Property(name)] = Format(value);
         }
 
@@ -44,11 +49,15 @@ public sealed class ServiceBusItem : SweptItem
 
     /// <summary>The message's id, sequence number, enqueued time, delivery count, subject,
     /// correlation id and application properties (<see cref="ServiceBusContextKeys"/>), and its
-    /// idempotency key (<see cref="SourceContextKeys.IdempotencyKey"/>).</summary>
+    /// idempotency key (<see cref="SourceContextKeys.IdempotencyKey"/>): the port and the sequence
+    /// number.</summary>
     public override IReadOnlyDictionary<string, string> Metadata { get; }
 
     /// <inheritdoc />
     protected override string Kind => "message";
+
+    /// <summary>The message's delivery count: 1 on its first delivery.</summary>
+    protected override long? Attempt => Message.DeliveryCount;
 
     /// <summary>Reads the message's body.</summary>
     /// <param name="ct">Not used: the body was received with the message.</param>

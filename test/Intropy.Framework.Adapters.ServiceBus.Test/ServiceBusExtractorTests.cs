@@ -17,8 +17,8 @@ namespace Intropy.Framework.Adapters.ServiceBus.Test;
 
 /// <summary>
 /// A Service Bus source port through a real extractor, with the public API only: each message is
-/// published once and completed, its copy archived on receipt under its message id; a message
-/// published before is a duplicate and completed; a message whose publish fails is left for
+/// published once and completed, its copy archived on receipt under its message id, and checked
+/// for duplicates by its sequence number; a message published before is a duplicate and completed; a message whose publish fails is left for
 /// Service Bus to deliver again.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
@@ -36,7 +36,8 @@ public sealed class ServiceBusExtractorTests
     [Fact]
     public async Task EachMessage_IsPublishedOnce_ArchivedUnderItsId_AndCompleted()
     {
-        _receiver.Add(Messages.Received("a", body: "[1]"), Messages.Received("b", body: "[2]"));
+        _receiver.Add(Messages.Received("a", body: "[1]", sequenceNumber: 1),
+            Messages.Received("b", body: "[2]", sequenceNumber: 2));
         await using var provider = Extractor();
 
         var summary = await RunAsync(provider);
@@ -44,7 +45,7 @@ public sealed class ServiceBusExtractorTests
         Assert.Equal(new RunSummary(2, 0, 0), summary);
         Assert.Equal(["[1]", "[2]"], _sender.Sent.Select(e => (string)e.Data!));
         Assert.Equal(["a", "b"], _receiver.Completed);
-        Assert.Equal(["orders:a", "orders:b"], _idempotency.Committed.Select(m => m.Id));
+        Assert.Equal(["orders:1", "orders:2"], _idempotency.Committed.Select(m => m.Id));
         Assert.Collection(_archive.Files.Keys.Order(StringComparer.Ordinal),
             key => Assert.Contains("/a", key, StringComparison.Ordinal),
             key => Assert.Contains("/b", key, StringComparison.Ordinal));
@@ -53,7 +54,8 @@ public sealed class ServiceBusExtractorTests
     [Fact]
     public async Task ThePipeline_StartsWithTheMessagesContext()
     {
-        _receiver.Add(Messages.Received("a", properties: new Dictionary<string, object> { ["eventType"] = "update" }));
+        _receiver.Add(Messages.Received("a", sequenceNumber: 7,
+            properties: new Dictionary<string, object> { ["eventType"] = "update" }));
         await using var provider = Extractor();
 
         await RunAsync(provider);
@@ -63,7 +65,7 @@ public sealed class ServiceBusExtractorTests
         Assert.Equal("a", context[SourceContextKeys.SourceItem]);
         Assert.Equal("a", context[ServiceBusContextKeys.MessageId]);
         Assert.Equal("update", context[ServiceBusContextKeys.Property("eventType")]);
-        Assert.Equal("orders:a", context[SourceContextKeys.IdempotencyKey]);
+        Assert.Equal("orders:7", context[SourceContextKeys.IdempotencyKey]);
         Assert.True(context.ContainsKey(SourceContextKeys.ReceivedAt));
     }
 
@@ -110,7 +112,9 @@ public sealed class ServiceBusExtractorTests
         services.AddKeyedSingleton<IFileAdapter>(ArchiveStoreServiceCollectionExtensions.ArchiveStoreKey, _archive);
         services.AddServiceBusSource(Port, new ServiceBusSourceOptions
         {
-            FullyQualifiedNamespace = "example.servicebus.windows.net", TopicName = "orders", SubscriptionName = "extractor"
+            FullyQualifiedNamespace = "example.servicebus.windows.net",
+            TopicName = "orders",
+            SubscriptionName = "extractor"
         });
         services.AddKeyedSingleton<ServiceBusReceiver>(Port, _receiver);
         services.AddExtractor(

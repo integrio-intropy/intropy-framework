@@ -18,14 +18,19 @@ namespace Intropy.Framework.Adapters.ServiceBus;
 /// Service Bus delivers it again (counting the delivery) and dead-letters it at the entity's maximum
 /// delivery count. Abandoning it would hand it straight back to the same run. A crash after the
 /// pipeline published but before completion handles the message again on the next run, with the same
-/// message id.
+/// sequence number.
 /// </para>
 /// <para>
 /// A message is locked from the moment it is received, and the messages of a batch are handled one
 /// after another: before one is handled, a lock that runs out within
 /// <see cref="ServiceBusSourceOptions.LockRenewalThreshold"/> is renewed. A message whose lock is
-/// lost, or cannot be renewed now, is skipped: Service Bus delivers it again. Handling that outlasts the lock still
-/// fails the completion, and the message is delivered again.
+/// lost, or cannot be renewed now, fails its item without being handled, so the run counts it as
+/// failed, and Service Bus delivers it again. Handling that outlasts the lock still fails the
+/// completion, and the message is delivered again.
+/// </para>
+/// <para>
+/// A message that failed in this run and comes back to it once its lock has run out (a long run) is
+/// not handled again: the next run handles it. Receiving it still counts a delivery.
 /// </para>
 /// <para>Every other rule is the framework's (<see cref="SourceSweep{TEntry, TItem}"/>).</para>
 /// </remarks>
@@ -33,6 +38,11 @@ internal sealed partial class ServiceBusSweep(SourceSweepContext context, string
     : SourceSweep<ServiceBusReceivedMessage, ServiceBusItem>(context, port)
 {
     private readonly ILogger _logger = context.LoggerFactory.CreateLogger<ServiceBusSweep>();
+
+    // By sequence number, unique in the entity and the same on every delivery: the messages whose
+    // lock could not be renewed, which fail their item, and the messages that failed in this run.
+    private readonly Dictionary<long, ServiceBusException> _lockFailures = [];
+    private readonly HashSet<long> _failed = [];
 
     private ServiceBusReceiver Receiver => Context.Services.GetRequiredKeyedService<ServiceBusReceiver>(Port);
 
@@ -69,8 +79,15 @@ internal sealed partial class ServiceBusSweep(SourceSweepContext context, string
             foreach (var message in batch)
             {
                 received++;
-                if (await LockHeldAsync(receiver, message, options, ct))
-                    yield return message;
+                if (_failed.Contains(message.SequenceNumber))
+                {
+                    LogFailedMessageReturned(_logger, ServiceBusItem.IdOf(message), Port, Context.ComponentName);
+                    continue;
+                }
+
+                if (await LockFailureAsync(receiver, message, options, ct) is { } failure)
+                    _lockFailures[message.SequenceNumber] = failure;
+                yield return message;
             }
         }
     }
@@ -79,8 +96,23 @@ internal sealed partial class ServiceBusSweep(SourceSweepContext context, string
     protected override string IdOf(ServiceBusReceivedMessage entry) => ServiceBusItem.IdOf(entry);
 
     /// <inheritdoc />
-    protected override ServiceBusItem CreateItem(ServiceBusReceivedMessage entry, IServiceProvider scope) =>
-        new(entry, Port, scope);
+    /// <remarks>A message whose lock could not be renewed fails here, before it is handled.</remarks>
+    protected override ServiceBusItem CreateItem(ServiceBusReceivedMessage entry, IServiceProvider scope)
+    {
+        if (_lockFailures.Remove(entry.SequenceNumber, out var failure))
+            throw new InvalidOperationException(
+                $"The lock on message {ServiceBusItem.IdOf(entry)} from source port '{Port}' could not be renewed " +
+                $"({failure.Reason}), so it is not handled; Service Bus delivers it again.", failure);
+        return new ServiceBusItem(entry, Port, scope);
+    }
+
+    /// <summary>Remembers a message that failed, so this run does not handle it again.</summary>
+    protected override void OnItemSwept(ServiceBusReceivedMessage entry, SweepOutcome outcome)
+    {
+        _lockFailures.Remove(entry.SequenceNumber);
+        if (outcome is SweepOutcome.Failed)
+            _failed.Add(entry.SequenceNumber);
+    }
 
     /// <summary>Completes the message, so Service Bus removes it from the entity. Not cancellable: the
     /// item is handled, and a message left locked is delivered again.</summary>
@@ -112,29 +144,28 @@ internal sealed partial class ServiceBusSweep(SourceSweepContext context, string
         };
     }
 
-    // Renews a lock that runs out before the message can be handled; false when it is already lost.
-    private async Task<bool> LockHeldAsync(ServiceBusReceiver receiver, ServiceBusReceivedMessage message,
-        ServiceBusSourceOptions options, CancellationToken ct)
+    // Renews a lock that runs out before the message can be handled; the failure when it cannot be.
+    private async Task<ServiceBusException?> LockFailureAsync(ServiceBusReceiver receiver,
+        ServiceBusReceivedMessage message, ServiceBusSourceOptions options, CancellationToken ct)
     {
         if (options.LockRenewalThreshold <= TimeSpan.Zero
             || message.LockedUntil - Time.GetUtcNow() >= options.LockRenewalThreshold)
-            return true;
+            return null;
         try
         {
             await receiver.RenewMessageLockAsync(message, ct);
-            return true;
+            return null;
         }
         catch (ServiceBusException e)
         {
             // Lost, or not renewable now (Service Bus busy or unreachable): either way the message
-            // is not handled with a lock that may run out, and Service Bus delivers it again.
-            LogLockNotRenewed(_logger, e, ServiceBusItem.IdOf(message), Port, Context.ComponentName, e.Reason);
-            return false;
+            // is not handled with a lock that may run out. Its item fails, so the run says so.
+            return e;
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning,
-        Message = "The lock on message {MessageId} from {SourcePort} of {Component} could not be renewed ({Reason}); it is skipped, and Service Bus delivers it again")]
-    private static partial void LogLockNotRenewed(ILogger logger, Exception exception, string messageId, string sourcePort,
-        string component, ServiceBusFailureReason reason);
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Message {MessageId} from {SourcePort} of {Component} failed earlier in this run and was received again; it is left for the next run")]
+    private static partial void LogFailedMessageReturned(ILogger logger, string messageId, string sourcePort,
+        string component);
 }
