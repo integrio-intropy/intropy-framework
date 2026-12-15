@@ -1,4 +1,4 @@
-namespace Intropy.Framework.Blocks.BulkLoader;
+namespace Intropy.Framework.Blocks.Shared.Batching;
 
 /// <summary>
 /// Runs one async function over every item of a batch with a bounded degree of parallelism,

@@ -1,16 +1,16 @@
 using Intropy.Contracts.BusinessIncidentService;
-using Intropy.Framework.Blocks.Shared;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
-namespace Intropy.Framework.Blocks.BulkLoader.Steps;
+namespace Intropy.Framework.Blocks.Shared.Steps;
 
 /// <summary>
-/// A pipeline position that handles every message of a batch in one call, instead of one call per
-/// message. Implementations see only the entries whose chain up to this step succeeded; the bulk
-/// loader passes the rest through unchanged and merges verdicts back into the original batch order —
-/// implementations never partition, merge, or reorder the batch themselves.
+/// A pipeline position that handles every item of a batch in one call, instead of one call per
+/// item. Implementations see only the entries whose chain up to this step succeeded; the block
+/// running the step (a bulk loader) passes the rest through unchanged and merges verdicts back into
+/// the original batch order — implementations never partition, merge, or reorder the batch
+/// themselves.
 /// </summary>
-/// <typeparam name="T">Per-message input and output type.</typeparam>
+/// <typeparam name="T">Per-item input and output type.</typeparam>
 /// <typeparam name="TCtx">The type of the context.</typeparam>
 public abstract class BatchStep<T, TCtx> where TCtx : Context
 {
@@ -46,7 +46,9 @@ public abstract class BatchStep<T, TCtx> where TCtx : Context
     /// business failure, so it reaches
     /// <see cref="Intropy.Framework.Blocks.Shared.Steps.BusinessIncidentRouteStep{T,TCtx}"/> and leaves
     /// an incident trail like any other; whether it is retried follows
-    /// <see cref="ExceptionsAreRetriable"/>.
+    /// <see cref="ExceptionsAreRetriable"/>. A technical batch step
+    /// (<see cref="TechnicalBatchExtractStep{TInput,TCtx}"/>, <see cref="TechnicalBatchSendStep{T,TCtx}"/>)
+    /// makes it a technical failure instead, and does not call this.
     /// </summary>
     /// <param name="exception">The exception <see cref="ExecuteBatchAsync"/> let escape.</param>
     protected virtual BusinessIncidentData MapException(Exception exception)
@@ -58,6 +60,14 @@ public abstract class BatchStep<T, TCtx> where TCtx : Context
             Context = new Dictionary<string, string> { ["exceptionType"] = exception.GetType().FullName ?? "?" }
         };
     }
+
+    /// <summary>
+    /// The verdict every entry receives when <see cref="ExecuteBatchAsync"/> throws: a business
+    /// failure from <see cref="MapException"/>, unless a technical batch step's base class says
+    /// otherwise.
+    /// </summary>
+    private protected virtual StepResult<T> FailureOf(Exception exception) =>
+        new StepResult<T>.BusinessFailure(MapException(exception), ExceptionsAreRetriable);
 
     /// <summary>Runs <see cref="ExecuteBatchAsync"/>, validating its result count and mapping an
     /// uncaught exception into a shared failure verdict for every entry.</summary>
@@ -74,10 +84,8 @@ public abstract class BatchStep<T, TCtx> where TCtx : Context
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var incident = MapException(ex);
-            return entries
-                .Select(_ => (StepResult<T>)new StepResult<T>.BusinessFailure(incident, ExceptionsAreRetriable))
-                .ToList();
+            var failure = FailureOf(ex);
+            return entries.Select(_ => failure).ToList();
         }
 
         if (results.Count != entries.Count)

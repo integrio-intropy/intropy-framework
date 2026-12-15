@@ -27,18 +27,27 @@ internal static class ExtractorClaimCheck
     /// <exception cref="InvalidOperationException">A store is registered and the options do not
     /// describe a usable policy — in <see cref="ClaimCheckMode.Auto"/> with no threshold.</exception>
     internal static ExtractorBuilder<TInput, TOutput, TCtx> Apply<TInput, TOutput, TCtx>(
-        ExtractorBuilder<TInput, TOutput, TCtx> builder, IServiceProvider scope) where TCtx : Context
+        ExtractorBuilder<TInput, TOutput, TCtx> builder, IServiceProvider scope) where TCtx : Context =>
+        Resolve(scope) is var (store, policy) ? builder.WithClaimCheck(store, policy) : builder;
+
+    /// <summary>Configures a debatching extractor's claim check the same way.</summary>
+    internal static DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> Apply<TBatch, TItem, TOutput, TCtx>(
+        DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx> builder, IServiceProvider scope)
+        where TCtx : Context =>
+        Resolve(scope) is var (store, policy) ? builder.WithClaimCheck(store, policy) : builder;
+
+    private static (IFileAdapter Store, ClaimCheckPolicy Policy)? Resolve(IServiceProvider scope)
     {
         var store = scope.GetKeyedService<IFileAdapter>(ClaimStoreServiceCollectionExtensions.ClaimStoreKey);
         if (store is null)
-            return builder;
+            return null;
 
         // Nothing to reconcile and nothing to clear: a pipeline cannot configure a claim check of
         // its own, so Never simply means none is added. That is what keeps the mode a rollback an
         // operator can reach for — there is no second control surface to disagree with it.
         var options = scope.GetRequiredService<ExtractorOptions>();
         if (options.ClaimCheckPolicy() is { } policy)
-            return builder.WithClaimCheck(store, policy);
+            return (store, policy);
 
         // Worth one line, because the alternative is an operator wondering why the store they
         // registered stays empty.
@@ -46,6 +55,6 @@ internal static class ExtractorClaimCheck
             .CreateLogger(typeof(ClaimStoreServiceCollectionExtensions))
             .LogInformation("Claim store registered; claim check mode {Mode}: publishing every payload inline",
                 options.ClaimCheckMode);
-        return builder;
+        return null;
     }
 }

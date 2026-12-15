@@ -94,4 +94,13 @@ internal static class ArchiveSteps
     internal static Steps.ArchiveIncidentFinalizer<T, TCtx>? OnIncident<T, TCtx>(ArchivePolicy? policy,
         ReadOnlyMemory<byte> input) where TCtx : Context =>
         policy is null ? null : new Steps.ArchiveIncidentFinalizer<T, TCtx>(policy, input);
+
+    /// <summary>The finalizer that archives an item's incident when the items of one received
+    /// payload share its copy: the copy is written at most once, by the first item that needs it.</summary>
+    internal static Steps.ArchiveIncidentFinalizer<T, TCtx>? OnIncident<T, TCtx>(SharedArchiveCopy? copy)
+        where TCtx : Context =>
+        copy is null
+            ? null
+            : new Steps.ArchiveIncidentFinalizer<T, TCtx>(copy.Policy, copy.Payload,
+                (context, ct) => copy.KeyFor(context, ct));
 }

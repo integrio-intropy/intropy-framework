@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Batching;
 using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Core.Pipeline.Core;
@@ -34,8 +35,7 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
     private readonly string _pipelineName;
     private readonly ILogger _logger;
     private readonly DeserializeStep<TInput, TCtx> _deserializer;
-    private readonly IReadOnlyList<IExtractStep<TInput, TCtx>> _leadingExtractors;
-    private readonly IReadOnlyList<(BatchExtractStep<TInput, TCtx> Batch, IReadOnlyList<IExtractStep<TInput, TCtx>> Then)> _batchExtractors;
+    private readonly ExtractorChain<TInput, TCtx> _extractors;
     private readonly ValidateStep<TInput, TCtx> _validator;
     private readonly TransformStep<TInput, TOutput, TCtx> _transformer;
     private readonly SendStep<TOutput, TCtx>? _sender;
@@ -94,26 +94,7 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
         _receiptSender = receiptSender;
         _degreeOfParallelism = degreeOfParallelism;
 
-        // Group the extractors at each batch extractor: the per-message ones before the first run in
-        // the same pass as Deserialize, and those after each batch extractor in the pass it resumes.
-        var leading = new List<IExtractStep<TInput, TCtx>>();
-        var batches = new List<(BatchExtractStep<TInput, TCtx>, IReadOnlyList<IExtractStep<TInput, TCtx>>)>();
-        var group = leading;
-        foreach (var (perMessage, batch) in extractors)
-        {
-            if (batch is not null)
-            {
-                group = [];
-                batches.Add((batch, group));
-            }
-            else if (perMessage is not null)
-            {
-                group.Add(perMessage);
-            }
-        }
-
-        _leadingExtractors = leading;
-        _batchExtractors = batches;
+        _extractors = new ExtractorChain<TInput, TCtx>(extractors);
     }
 
     /// <summary>
@@ -138,7 +119,7 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
     /// <see cref="Loader.Loader{TInput,TOutput,TCtx}"/> run has. Given each message's own trace
     /// context as its parent, every message is traced in its own trace. Each batch step is traced
     /// once, in a trace of its own linked to every message it carried, and each message gets a span
-    /// for its part in it (see <see cref="BatchStepTracing"/>).
+    /// for its part in it (see <see cref="Shared.Batching.BatchStepTracing"/>).
     /// </remarks>
     /// <param name="batch">Each message's payload bytes and its own context, in the order their
     /// results should be reported back in.</param>
@@ -156,95 +137,47 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
             throw new ArgumentException($"Expected one parent per message ({batch.Count}), got {parents.Count}.",
                 nameof(parents));
 
-        var current = Activity.Current;
-        var spans = new Activity?[batch.Count];
-        var ended = new bool[batch.Count];
+        using var run = ItemRunner.Start(_pipelineName, _logger, _degreeOfParallelism, batch.Count, parents);
         try
         {
-            // Starting a span makes it current: restore the caller's before the next one, so no
-            // message's span is started under another's.
-            for (var i = 0; i < batch.Count; i++)
-            {
-                spans[i] = PipelineTracing.StartPipelineActivity(_pipelineName, parents?[i] ?? default);
-                Activity.Current = current;
-            }
-
-            var extracted = await PerMessageAsync(batch, spans, ended, (item, _, token) =>
+            var extracted = await run.PerItemAsync(batch, (item, _, token) =>
                 Pipeline.Start(item.Input, item.Context, token)
                     .AddStep(_deserializer)
-                    .AddExtractSteps(_leadingExtractors), ct);
-
-            foreach (var (batchExtractor, then) in _batchExtractors)
-            {
-                extracted = await BatchStage.ApplyAsync(extracted, batchExtractor, ct, spans);
-                if (then.Count > 0)
-                    extracted = await PerMessageAsync(extracted, spans, ended, (entry, _, token) =>
-                        BulkPipeline.Resume(entry.Result, entry.Context, token).AddExtractSteps(then), ct);
-            }
+                    .AddExtractSteps(_extractors.Leading), ct);
+            extracted = await _extractors.RunBatchesAsync(run, extracted, ct);
 
             if (_sender is not null)
-                return await PerMessageAsync(extracted, spans, ended, (entry, i, token) =>
-                    FinishAsync(Transform(entry, token).AddStep(_sender), spans, ended, i), ct);
+                return await run.PerItemAsync(extracted, (entry, i, token) =>
+                    FinishAsync(Transform(entry, token).AddStep(_sender), run, i), ct);
 
-            var transformed = await PerMessageAsync(extracted, spans, ended, (entry, _, token) =>
-                Transform(entry, token), ct);
-            var sent = await BatchStage.ApplyAsync(transformed, _batchSender!, ct, spans);
-            return await PerMessageAsync(sent, spans, ended, (entry, i, token) =>
-                FinishAsync(BulkPipeline.Resume(entry.Result, entry.Context, token), spans, ended, i), ct);
+            var transformed = await run.PerItemAsync(extracted, (entry, _, token) => Transform(entry, token), ct);
+            var sent = await run.BatchAsync(transformed, _batchSender!, ct);
+            return await run.PerItemAsync(sent, (entry, i, token) =>
+                FinishAsync(BatchPipeline.Resume(entry.Result, entry.Context, token), run, i), ct);
         }
         catch (Exception e)
         {
-            // What ended the batch ended every message still in it: a batch step throwing, or the
-            // batch being cancelled.
-            for (var i = 0; i < spans.Length; i++)
-                if (!ended[i])
-                    spans[i]?.SetStatus(ActivityStatusCode.Error, e.Message);
+            run.FailOpen(e);
             throw;
-        }
-        finally
-        {
-            foreach (var span in spans)
-                span?.Dispose();
-            Activity.Current = current;
         }
     }
 
-    /// <summary>Runs a stretch of per-message steps over every message, each under its own span.
-    /// Setting the current span in the body is local to that message's run.</summary>
-    private Task<TOut[]> PerMessageAsync<TIn, TOut>(IReadOnlyList<TIn> items, Activity?[] spans, bool[] ended,
-        Func<TIn, int, CancellationToken, Task<TOut>> chain, CancellationToken ct) =>
-        BoundedParallel.RunAsync(items, _degreeOfParallelism, async (item, i, token) =>
-        {
-            Activity.Current = spans[i];
-            try
-            {
-                return await chain(item, i, token);
-            }
-            catch (Exception e)
-            {
-                PipelineTracing.Fail(spans[i], e, _pipelineName, _logger);
-                ended[i] = true;
-                throw;
-            }
-        }, ct);
-
     private Task<(StepResult<TOutput> Result, TCtx Context, CancellationToken CancellationToken)> Transform(
         (StepResult<TInput> Result, TCtx Context, CancellationToken CancellationToken) entry, CancellationToken ct) =>
-        BulkPipeline.Resume(entry.Result, entry.Context, ct)
+        BatchPipeline.Resume(entry.Result, entry.Context, ct)
             .AddStep(_validator)
             .AddOptionalStep(_idempotencyChecker)
             .AddStep(_transformer);
 
     private async Task<(StepResult<TOutput> Result, TCtx Context)> FinishAsync(
         Task<(StepResult<TOutput> Result, TCtx Context, CancellationToken CancellationToken)> sent,
-        Activity?[] spans, bool[] ended, int i)
+        ItemRunner run, int i)
     {
         var pipeline = sent.AddOptionalStep(_idempotencyRecorder);
         if (_receiptSender != null)
             pipeline = pipeline.AddStep(_receiptSender);
         var (result, context, _) = await pipeline.AddFinalizer(_businessIncidentRouter);
-        PipelineTracing.Complete(spans[i], result, _logger);
-        ended[i] = true;
+        run.Complete(i, result);
         return (result, context);
     }
 }
