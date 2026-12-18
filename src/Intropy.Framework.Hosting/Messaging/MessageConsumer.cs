@@ -191,8 +191,12 @@ internal sealed class MessageConsumer : IDisposable
             case MessageOutcome.Processed:
                 _logger.LogDebug("Processed message {MessageId} on route {Route}", message.MessageId, route);
                 break;
-            case MessageOutcome.Skipped:
+            case MessageOutcome.Duplicate:
                 _logger.LogDebug("Message {MessageId} is a duplicate; consumed", message.MessageId);
+                break;
+            case MessageOutcome.Cancelled:
+                _logger.LogInformation("Message {MessageId} was cancelled by a pipeline step ({CancelReason}); consumed",
+                    message.MessageId, outcome.CancelReason ?? "no reason given");
                 break;
             case MessageOutcome.Probe:
                 _logger.LogDebug("Message {MessageId} is a internal queue probe; consumed", message.MessageId);
@@ -216,7 +220,7 @@ internal sealed class MessageConsumer : IDisposable
 
     private bool Acknowledges(MessageOutcome outcome) => outcome switch
     {
-        MessageOutcome.Processed or MessageOutcome.Skipped or MessageOutcome.Probe => true,
+        MessageOutcome.Processed or MessageOutcome.Duplicate or MessageOutcome.Cancelled or MessageOutcome.Probe => true,
         MessageOutcome.Unrouted => _settings.AcknowledgeUnrouted,
         _ => false
     };

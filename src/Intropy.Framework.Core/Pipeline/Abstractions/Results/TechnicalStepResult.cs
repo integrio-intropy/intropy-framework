@@ -20,9 +20,12 @@ public abstract record TechnicalStepResult<T>
     public sealed record Success(T Value) : TechnicalStepResult<T>;
 
     /// <summary>
-    /// Represents a cancelled result from a <see cref="TechnicalStep{TIn,TOut,TCtx}"/>.
+    /// Represents a cancelled result from a <see cref="TechnicalStep{TIn,TOut,TCtx}"/>: the step stopped
+    /// the item on purpose, without a failure.
     /// </summary>
-    public sealed record Cancelled : TechnicalStepResult<T>;
+    /// <param name="Reason">Why the step stopped the item, or <c>null</c> when it did not say. The
+    /// host records it on the item's spans, so keep it short and free of payload data.</param>
+    public sealed record Cancelled(string? Reason = null) : TechnicalStepResult<T>;
 
     /// <summary>
     /// Represents a failed result from a <see cref="TechnicalStep{TIn,TOut,TCtx}"/>, where the failure domain is 'Technical'.
@@ -45,7 +48,7 @@ public abstract record TechnicalStepResult<T>
         return this switch
         {
             Success s => new StepResult<T>.Success(s.Value),
-            Cancelled => new StepResult<T>.Cancelled(),
+            Cancelled c => new StepResult<T>.Cancelled(c.Reason),
             Failure tf => new StepResult<T>.TechnicalFailure(tf.Value),
             Aborted => new StepResult<T>.Aborted(),
             _ => throw new InvalidOperationException("Unknown technical result type")

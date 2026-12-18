@@ -47,7 +47,7 @@ public static class Pipeline
         return result switch
         {
             StepResult<TIn>.Success s => await ExecuteStep(step, s.Value, context, ct),
-            StepResult<TIn>.Cancelled => (new StepResult<TOut>.Cancelled(), context, ct),
+            StepResult<TIn>.Cancelled c => (StepResult<TOut>.CancelledFrom(c), context, ct),
             StepResult<TIn>.BusinessFailure bf => (new StepResult<TOut>.BusinessFailure(bf.Value, bf.Retriable), context, ct),
             StepResult<TIn>.TechnicalFailure tf => (new StepResult<TOut>.TechnicalFailure(tf.Value), context, ct),
             StepResult<TIn>.Aborted => (new StepResult<TOut>.Aborted(), context, ct),
@@ -84,7 +84,7 @@ public static class Pipeline
         return result switch
         {
             StepResult<TIn>.Success s => await ExecuteStep(step, s.Value, context, ct),
-            StepResult<TIn>.Cancelled => (new StepResult<TOut>.Cancelled(), context, ct),
+            StepResult<TIn>.Cancelled c => (StepResult<TOut>.CancelledFrom(c), context, ct),
             StepResult<TIn>.BusinessFailure bf => (new StepResult<TOut>.BusinessFailure(bf.Value, bf.Retriable), context, ct),
             StepResult<TIn>.TechnicalFailure tf => (new StepResult<TOut>.TechnicalFailure(tf.Value), context, ct),
             StepResult<TIn>.Aborted => (new StepResult<TOut>.Aborted(), context, ct),
@@ -121,7 +121,7 @@ public static class Pipeline
         return result switch
         {
             StepResult<TIn>.Success s => await ExecuteStep(step, s.Value, context, ct),
-            StepResult<TIn>.Cancelled => (new StepResult<TOut>.Cancelled(), context, ct),
+            StepResult<TIn>.Cancelled c => (StepResult<TOut>.CancelledFrom(c), context, ct),
             StepResult<TIn>.BusinessFailure bf => (new StepResult<TOut>.BusinessFailure(bf.Value, bf.Retriable), context, ct),
             StepResult<TIn>.TechnicalFailure tf => (new StepResult<TOut>.TechnicalFailure(tf.Value), context, ct),
             StepResult<TIn>.Aborted => (new StepResult<TOut>.Aborted(), context, ct),

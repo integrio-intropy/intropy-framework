@@ -10,8 +10,13 @@ internal enum MessageOutcome
     /// <c>rejected</c> when a business incident was routed for it.</summary>
     Processed,
 
-    /// <summary>An idempotent duplicate: acknowledged, recorded as <c>duplicate</c>.</summary>
-    Skipped,
+    /// <summary>An idempotent duplicate, stopped by the idempotency check: acknowledged, recorded
+    /// as <c>duplicate</c>.</summary>
+    Duplicate,
+
+    /// <summary>Stopped by a pipeline step on purpose, without a business incident: acknowledged,
+    /// recorded as <c>cancelled</c> with the step's reason.</summary>
+    Cancelled,
 
     /// <summary>Left for redelivery, recorded as <c>failed</c>.</summary>
     Failed,

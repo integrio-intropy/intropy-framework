@@ -21,4 +21,8 @@ public enum SweepOutcome
     /// <summary>Interrupted. With a host cancellation the item stays, is not counted, and the
     /// sweep stops; without one it is a failure of the item.</summary>
     Aborted,
+
+    /// <summary>Stopped by a pipeline step on purpose, without a business incident. The sweep
+    /// completes the item in its source and counts it as skipped.</summary>
+    Cancelled,
 }

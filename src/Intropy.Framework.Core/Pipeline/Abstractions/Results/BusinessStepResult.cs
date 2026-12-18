@@ -20,9 +20,12 @@ public abstract record BusinessStepResult<T>
     public sealed record Success(T Value) : BusinessStepResult<T>;
 
     /// <summary>
-    /// Represents a cancelled result from a <see cref="BusinessStep{TIn,TOut,TCtx}"/>.
+    /// Represents a cancelled result from a <see cref="BusinessStep{TIn,TOut,TCtx}"/>: the step stopped
+    /// the item on purpose, without a failure.
     /// </summary>
-    public sealed record Cancelled : BusinessStepResult<T>;
+    /// <param name="Reason">Why the step stopped the item, or <c>null</c> when it did not say. The
+    /// host records it on the item's spans, so keep it short and free of payload data.</param>
+    public sealed record Cancelled(string? Reason = null) : BusinessStepResult<T>;
 
     /// <summary>
     /// Represents a failed result from a <see cref="BusinessStep{TIn,TOut,TCtx}"/>, where the failure domain is 'Business'.
@@ -46,7 +49,7 @@ public abstract record BusinessStepResult<T>
         return this switch
         {
             Success s => new StepResult<T>.Success(s.Value),
-            Cancelled => new StepResult<T>.Cancelled(),
+            Cancelled c => new StepResult<T>.Cancelled(c.Reason),
             Failure bf => new StepResult<T>.BusinessFailure(bf.Value, bf.Retriable),
             Aborted => new StepResult<T>.Aborted(),
             _ => throw new InvalidOperationException("Unknown business result type")

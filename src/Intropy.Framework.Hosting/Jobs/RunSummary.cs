@@ -7,7 +7,8 @@ namespace Intropy.Framework.Hosting.Jobs;
 /// <param name="Processed">The number of items processed.</param>
 /// <param name="Failed">The number of items that failed. Greater than zero maps to a failure exit code.</param>
 /// <param name="Skipped">
-/// The number of items deliberately skipped (e.g. duplicates detected by idempotency).
+/// The number of items deliberately skipped: duplicates detected by idempotency, and items a
+/// pipeline step cancelled.
 /// Skipped items are not failures and do not affect the exit code.
 /// </param>
 public record RunSummary(int Processed, int Failed, int Skipped)

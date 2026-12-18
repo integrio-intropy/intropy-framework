@@ -32,9 +32,31 @@ public abstract record StepResult<T>
     public sealed record RoutedIncident(T Value, string? Description) : Success(Value);
 
     /// <summary>
-    /// Represents a cancelled result from a <see cref="Step{TIn,TOut,TCtx}"/>.
+    /// Represents a cancelled result from a <see cref="Step{TIn,TOut,TCtx}"/>: the step stopped the
+    /// item on purpose, without a failure. The rest of the pipeline is skipped and the item is
+    /// completed (a message is acknowledged, a swept file is completed in its source).
     /// </summary>
-    public sealed record Cancelled : StepResult<T>;
+    /// <param name="Reason">Why the step stopped the item, or <c>null</c> when it did not say. The
+    /// host records it on the item's spans, so keep it short and free of payload data.</param>
+    public record Cancelled(string? Reason = null) : StepResult<T>;
+
+    /// <summary>
+    /// Represents a cancelled result whose item was stopped by the idempotency check: it is a
+    /// duplicate of one already handled. Every consumer that treats a cancellation as an item to
+    /// complete without further processing sees this as the cancellation it is; a host matches this
+    /// subtype to tell a duplicate from an item a step stopped for a reason of its own.
+    /// </summary>
+    /// <param name="Reason">Why the item was stopped, as on any cancelled result.</param>
+    public sealed record Duplicate(string? Reason = null) : Cancelled(Reason);
+
+    /// <summary>
+    /// Carries a cancelled result over to a pipeline stage of another value type, keeping its kind
+    /// and reason.
+    /// </summary>
+    internal static StepResult<T> CancelledFrom<TOther>(StepResult<TOther>.Cancelled cancelled) =>
+        cancelled is StepResult<TOther>.Duplicate
+            ? new Duplicate(cancelled.Reason)
+            : new Cancelled(cancelled.Reason);
 
     /// <summary>
     /// Represents a failed result from a <see cref="Step{TIn,TOut,TCtx}"/>, where the failure domain is 'Business'.

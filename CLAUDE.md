@@ -48,7 +48,8 @@ This is a type-safe, observable pipeline framework for building system integrati
 
 **Result Types** (`src/Intropy.Framework.Core/Pipeline/Abstractions/Results/`):
 - `StepResult<T>.Success` - Contains the value
-- `StepResult<T>.Cancelled` - Used for idempotency (already processed)
+- `StepResult<T>.Cancelled` - A step stopped the item on purpose; carries an optional `Reason`
+- `StepResult<T>.Duplicate` - The `Cancelled` the idempotency check ends with (already processed)
 - `StepResult<T>.BusinessFailure` - Contains `BusinessIncident`
 - `StepResult<T>.TechnicalFailure` - Contains `TechnicalFailure`
 

@@ -424,8 +424,11 @@ switch (result)
     case StepResult<CrmContact>.Success success:
         // success.Value is the sent object
         break;
-    case StepResult<CrmContact>.Cancelled:
-        // Idempotency check found this message was already processed (only with WithIdempotency)
+    case StepResult<CrmContact>.Duplicate:
+        // Idempotency check found this was already processed (only with WithIdempotency)
+        break;
+    case StepResult<CrmContact>.Cancelled cancelled:
+        // A step stopped the item on purpose; cancelled.Reason says why, when the step said
         break;
     case StepResult<CrmContact>.BusinessFailure bf:
         // bf.Value is a BusinessIncident (routed automatically by the finalizer)

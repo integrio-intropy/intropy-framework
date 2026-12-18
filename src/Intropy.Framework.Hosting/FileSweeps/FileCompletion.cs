@@ -4,8 +4,8 @@ using Intropy.Framework.Hosting.Sweeps;
 namespace Intropy.Framework.Hosting.FileSweeps;
 
 /// <summary>
-/// What happens to a source file once its handler reports it <see cref="SweepOutcome.Consumed"/>
-/// or <see cref="SweepOutcome.Duplicate"/>. Completion only ever runs after the handler returns,
+/// What happens to a source file once its handler reports it <see cref="SweepOutcome.Consumed"/>,
+/// <see cref="SweepOutcome.Duplicate"/> or <see cref="SweepOutcome.Cancelled"/>. Completion only ever runs after the handler returns,
 /// so a source is never completed before its content has been handled.
 /// </summary>
 /// <remarks>
@@ -35,8 +35,8 @@ public abstract class FileCompletion
     /// <summary>Completes one handled file.</summary>
     /// <param name="source">The adapter the file was listed from.</param>
     /// <param name="file">The file, with its content (read once and kept) and its own scope.</param>
-    /// <param name="outcome"><see cref="SweepOutcome.Consumed"/> or
-    /// <see cref="SweepOutcome.Duplicate"/>.</param>
+    /// <param name="outcome"><see cref="SweepOutcome.Consumed"/>,
+    /// <see cref="SweepOutcome.Duplicate"/> or <see cref="SweepOutcome.Cancelled"/>.</param>
     public abstract Task CompleteAsync(IFileAdapter source, SweptFile file, SweepOutcome outcome);
 
     private sealed class DeleteCompletion : FileCompletion

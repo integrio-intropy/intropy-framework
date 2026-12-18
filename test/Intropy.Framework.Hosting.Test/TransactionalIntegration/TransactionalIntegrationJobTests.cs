@@ -336,7 +336,7 @@ public class TransactionalIntegrationJobTests
                 var result = data.Contains("fail", StringComparison.Ordinal)
                     ? (StepResult<byte[]>)new StepResult<byte[]>.TechnicalFailure(new TechnicalFailure("send failed"))
                     : data.Contains("duplicate", StringComparison.Ordinal)
-                        ? new StepResult<byte[]>.Cancelled()
+                        ? new StepResult<byte[]>.Duplicate()
                         : new StepResult<byte[]>.Success([]);
                 return (result, callInfo.Arg<Context>());
             });

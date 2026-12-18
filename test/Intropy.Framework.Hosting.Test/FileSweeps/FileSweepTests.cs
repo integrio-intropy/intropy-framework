@@ -50,6 +50,40 @@ public class FileSweepTests
     }
 
     [Fact]
+    public async Task SweepAsync_WithAFileAStepCancelled_CompletesItCountsItSkipped_AndRecordsWhy()
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Intropy.Framework.Hosting",
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) stopped.Add(activity); }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var name = $"{Guid.NewGuid():N}-order.json";
+        var source = new InMemoryFileAdapter().AddFile(name, "{}");
+        var completion = new RecordingCompletion();
+
+        var summary = await Sweep(source, completion)
+            .SweepAsync((file, _) =>
+            {
+                file.CancelReason = "test order"; // as the framework's own handler records a step's reason
+                return Task.FromResult(SweepOutcome.Cancelled);
+            }, CancellationToken.None);
+
+        Assert.Equal([(name, SweepOutcome.Cancelled)], completion.Completed);
+        Assert.Equal(new RunSummary(Processed: 0, Failed: 0, Skipped: 1), summary);
+        List<Activity> spans;
+        lock (stopped) spans = [.. stopped];
+        var item = spans.Single(a => (string?)a.GetTagItem("intropy.source.item") == name);
+        Assert.Equal("cancelled", item.GetTagItem("intropy.sweep.outcome"));
+        Assert.Equal("test order", item.GetTagItem("intropy.cancel_reason"));
+        var settled = spans.Single(a => a.DisplayName == "Item.Settled" && a.ParentSpanId == item.SpanId);
+        Assert.Equal("cancelled", settled.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("test order", settled.GetTagItem("intropy.cancel_reason"));
+    }
+
+    [Fact]
     public async Task SweepAsync_WithFailedOrThrowingHandler_KeepsTheFilesAndCountsThem()
     {
         var source = new InMemoryFileAdapter().AddFile("failed.json", "{}").AddFile("throws.json", "{}");

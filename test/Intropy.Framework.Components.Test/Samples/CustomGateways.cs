@@ -418,3 +418,32 @@ public sealed class TechnicalLookupGateway : GatewayComponent
             .Idempotency((o, _) => o.OrderId, (o, _) => o.OrderDate)
             .OutputEvent(o => o.OrderId, o => o.OrderDate));
 }
+
+/// <summary>Stops an order without lines on purpose, without a business incident.</summary>
+public sealed class CancellingOrderGateway : GatewayComponent
+{
+    protected override ComponentManifest Manifest { get; } = new()
+    {
+        ComponentName = "cancelling-order-gateway", Organization = "Acme", Publishes = "order-placed",
+        EventSource = "urn:Acme:cancelling-order-gateway", Port = "order-gateway-endpoint", EndpointPath = "/orders",
+    };
+
+    protected override void Inputs(GatewayInputs inputs) => inputs
+        .Accepts<OrderRequest>()
+        .Publishes<OrderPlaced>(pipeline => pipeline
+            .Steps(steps => steps
+                .Deserialize<OrderDeserializer>()
+                .Validate<OrderCancellingValidator>()
+                .Transform<OrderTransformer>())
+            .Idempotency((o, _) => o.OrderId, (o, _) => o.OrderDate)
+            .OutputEvent(o => o.OrderId, o => o.OrderDate));
+}
+
+public sealed class OrderCancellingValidator : ValidateStep<OrderRequest, Context>
+{
+    public override Task<(BusinessStepResult<OrderRequest> Result, Context Context)> ExecuteAsync(
+        OrderRequest input, Context context, CancellationToken ct) =>
+        Task.FromResult<(BusinessStepResult<OrderRequest>, Context)>(input.Lines > 0
+            ? (new BusinessStepResult<OrderRequest>.Success(input), context)
+            : (new BusinessStepResult<OrderRequest>.Cancelled("Order has no lines"), context));
+}

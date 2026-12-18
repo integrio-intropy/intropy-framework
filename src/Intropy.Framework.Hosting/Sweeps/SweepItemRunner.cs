@@ -141,7 +141,7 @@ public sealed class SweepItemRunner
             case SweepOutcome.Consumed:
                 _processed++;
                 break;
-            case SweepOutcome.Duplicate:
+            case SweepOutcome.Duplicate or SweepOutcome.Cancelled:
                 _skipped++;
                 break;
             case SweepOutcome.Aborted:
@@ -221,12 +221,15 @@ public sealed class SweepItemRunner
 
             switch (outcome)
             {
-                case SweepOutcome.Consumed or SweepOutcome.Duplicate:
+                case SweepOutcome.Consumed or SweepOutcome.Duplicate or SweepOutcome.Cancelled:
+                    if (item.CancelReason is not null)
+                        activity?.SetTag(ItemSettlement.CancelReasonAttribute, item.CancelReason);
                     var completed = await CompleteAsync(item, outcome, complete, activity);
                     if (completed != outcome)
                         return completed;
                     ItemSettlement.Record(activity, item.Kind,
-                        HostingMetrics.OutcomeName(completed, item.IncidentRouted));
+                        HostingMetrics.OutcomeName(completed, item.IncidentRouted),
+                        cancelReason: item.CancelReason);
                     return new ItemResult(completed, item.IncidentRouted);
                 case SweepOutcome.Aborted when ct.IsCancellationRequested:
                     return SweepOutcome.Aborted;

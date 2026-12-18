@@ -79,6 +79,7 @@ Every step creates its own `Activity` span inside `ExecuteAsyncInternal`, which 
     - `step.result` = one of `success`, `cancelled`, `business_failure`, `technical_failure`
     - `step.business_failure_message` = description (on business failure)
     - `step.technical_failure_message` = description (on technical failure)
+    - `step.cancel_reason` = why the step cancelled the item (on `cancelled`, when the step gave a reason)
 - Status: `Ok` for all results except `technical_failure`, which sets `Error`
 
 ### Finalizer spans
@@ -161,7 +162,8 @@ span starts a new trace instead. Both carry `messaging.system`, `messaging.desti
 `messaging.operation.type` and `messaging.message.id`. A failure sets `error.type` and `Error`
 status. Each consumer span links to the job span of the run that consumed it. The job span is
 tagged with the run's message counts: `intropy.messages.processed`, `intropy.messages.failed` (left
-for redelivery) and `intropy.messages.skipped` (duplicates).
+for redelivery) and `intropy.messages.skipped` (duplicates, and messages a step
+cancelled).
 
 ### Completion span
 
@@ -175,14 +177,15 @@ The span is written by the same rule that completes the unit. A unit gets no com
 
 | Unit (`intropy.item.kind`) | Completed when | `intropy.item.outcome` |
 |---|---|---|
-| `message` | acknowledged (`SUCCESS`) | `completed`; `rejected` when a business incident was routed for it; `duplicate`; `unrouted` when the loader drops unrouted messages |
-| `file`, `row` | completed in its source (deleted, archived, cursor committed) | `completed`, `rejected` or `duplicate` |
-| `request` | answered for good | `completed` (`202`), `duplicate` (`200`), or `rejected` (`422`, or `413` for a body over the limit) |
+| `message` | acknowledged (`SUCCESS`) | `completed`; `rejected` when a business incident was routed for it; `duplicate`; `cancelled`; `unrouted` when the loader drops unrouted messages |
+| `file`, `row` | completed in its source (deleted, archived, cursor committed) | `completed`, `rejected`, `duplicate` or `cancelled` |
+| `request` | answered for good | `completed` (`202`), `duplicate` (`200`), `cancelled` (`200`), or `rejected` (`422`, or `413` for a body over the limit) |
 
 - **Parent:** the span is a child of the unit's own root span: the consumer `process {topic}` span, the swept item's `process {port}` span, or the gateway request's span. That root span always exists, even for an unrouted message, which has no pipeline span.
 - **Status:** always `Ok`. A business rejection is completed, because it is acknowledged and routed to the incident service, and business incidents stay out of error alerting.
 - **Attempt:** a message's completion span also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. It is the message's `retrycount` extension plus one.
-- **Cancelled results:** a pipeline that ends `Cancelled` counts as a `duplicate`. That is how the idempotency check ends a duplicate, so a step of your own that cancels on purpose is reported the same way.
+- **Cancelled results:** a pipeline that ends `Cancelled` is completed, and its outcome says which step stopped it. `duplicate` is the idempotency check and nothing else. `cancelled` is any other step that stopped the item on purpose, without a business incident.
+- **Cancel reason:** a step can say why it cancelled: `new BusinessStepResult<T>.Cancelled("test order")`. The host puts the reason in `intropy.cancel_reason`, on the completion span and on the unit's root span, so a monitoring tool can show and search it. The attribute is absent when the step gave no reason. Keep the reason short and free of payload data. It is not a metric attribute.
 
 An extractor and the loaders that consume its events share a trace, because the trace context travels with the event. So one trace can hold several completion spans, one per service. Scope a completion rule to the service whose completion it waits for: the extractor's own service for "the extractor is done", and the loader's service for "the whole flow is done".
 
@@ -255,7 +258,8 @@ metric and a trace agree on how a unit ended. The same tags are on the unit's ro
 |---|---|---|---|
 | `completed`: handled (published, loaded, sent) | yes | yes | yes (`202`) |
 | `rejected`: a business incident was routed for it, or the gateway refused it (`422`) | yes | yes | yes |
-| `duplicate`: an idempotent duplicate | yes | yes | yes (`200`) |
+| `duplicate`: an idempotent duplicate, stopped by the idempotency check | yes | yes | yes (`200`) |
+| `cancelled`: stopped by another step on purpose, without a business incident | yes | yes | yes (`200`) |
 | `unrouted`: no route handles the message | yes | | |
 | `too_large`: the body is over the limit (`413`); the completion span says `rejected` | | | yes |
 | `failed`: left for redelivery, the next run or the caller; on messages `error.type` says why | yes | yes | yes (`500`) |

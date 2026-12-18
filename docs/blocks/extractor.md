@@ -446,8 +446,11 @@ switch (result)
     case StepResult<CloudEvent>.Success success:
         // success.Value is the published CloudEvent
         break;
-    case StepResult<CloudEvent>.Cancelled:
+    case StepResult<CloudEvent>.Duplicate:
         // Idempotency check found this was already processed (only with WithIdempotency)
+        break;
+    case StepResult<CloudEvent>.Cancelled cancelled:
+        // A step stopped the item on purpose; cancelled.Reason says why, when the step said
         break;
     case StepResult<CloudEvent>.BusinessFailure bf:
         // bf.Value is a BusinessIncident (routed automatically by the finalizer)
