@@ -3,7 +3,7 @@ using Intropy.Framework.Hosting.FileSweeps;
 namespace Intropy.Framework.Hosting.Sweeps;
 
 /// <summary>
-/// The source ports a run-to-completion component sweeps, each with what happens to an item once
+/// The source ports a component's job sweeps, each with what happens to an item once
 /// the component has handled it. Which pipeline an item goes through is declared separately, by
 /// the component's routes (<see cref="Extractor.ExtractorRoutes{TCtx}"/>,
 /// <see cref="TransactionalIntegration.TransactionalIntegrationRoutes{TCtx}"/>), each naming the

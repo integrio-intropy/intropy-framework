@@ -109,8 +109,10 @@ public class ExtractorPolledSourceTests
     private static Hosting.Extractor.ExtractorJob<ExtractorTestProcess.TestContext> Job(ServiceCollection services)
     {
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        // A job runs in a scope of its own, which polled sources are resolved from.
+        var run = provider.CreateScope().ServiceProvider;
         return provider.GetRequiredService<TestExtractor<ExtractorTestProcess.Input, ExtractorTestProcess.Output,
-            ExtractorTestProcess.TestContext>>().CreateJob(provider, NullLoggerFactory.Instance);
+            ExtractorTestProcess.TestContext>>().CreateJob(run, NullLoggerFactory.Instance);
     }
 
     private sealed class Source(string content) : IPolledSource

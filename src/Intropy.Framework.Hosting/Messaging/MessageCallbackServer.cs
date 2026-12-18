@@ -3,6 +3,7 @@ using System.Globalization;
 using Dapr.AppCallback.Autogen.Grpc.v1;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
+using Intropy.Framework.Hosting.Jobs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -19,6 +20,12 @@ namespace Intropy.Framework.Hosting.Messaging;
 /// <c>app-port</c> and <c>app-protocol</c> <c>grpc</c>.
 /// </summary>
 /// <remarks>
+/// <para>
+/// The same callback also triggers jobs: each input binding in <see cref="JobTriggers"/> is
+/// announced to the sidecar, and a binding event starts a run of its job (see
+/// <see cref="JobTriggers.TryStart"/>). A callback may serve triggers only, with no subscription.
+/// </para>
+/// <para>
 /// A block consumes its subscription either one message at a time (<see cref="MessageConsumer"/>,
 /// the <c>AppCallback</c> service) or in batches (<see cref="BulkMessageConsumer"/>, the
 /// <c>AppCallbackAlpha</c> service) — which of the two the sidecar calls follows from the
@@ -26,12 +33,14 @@ namespace Intropy.Framework.Hosting.Messaging;
 /// <c>AppCallback</c> service is served either way: the sidecar asks it for the block's
 /// programmatic subscriptions at startup, which are none, because the block's subscription is a
 /// declarative resource.
+/// </para>
 /// </remarks>
 internal sealed class MessageCallbackServer(
     MessageConsumer? consumer,
     BulkMessageConsumer? bulkConsumer,
     int? port,
-    ILoggerFactory loggerFactory)
+    ILoggerFactory loggerFactory,
+    JobTriggers? triggers = null)
     : IAsyncDisposable
 {
     private WebApplication? _server;
@@ -55,7 +64,7 @@ internal sealed class MessageCallbackServer(
             kestrel.ListenAnyIP(listenPort, listen => listen.Protocols = HttpProtocols.Http2));
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(loggerFactory);
-        builder.Services.AddSingleton(new AppCallbackService(consumer, bulkConsumer,
+        builder.Services.AddSingleton(new AppCallbackService(consumer, bulkConsumer, triggers,
             loggerFactory.CreateLogger<MessageCallbackServer>()));
         builder.Services.AddGrpc();
 
@@ -80,13 +89,33 @@ internal sealed class MessageCallbackServer(
     }
 
     private sealed class AppCallbackService(MessageConsumer? consumer, BulkMessageConsumer? bulkConsumer,
-        ILogger logger) : AppCallback.AppCallbackBase
+        JobTriggers? triggers, ILogger logger) : AppCallback.AppCallbackBase
     {
         public override Task<ListTopicSubscriptionsResponse> ListTopicSubscriptions(Empty request,
             ServerCallContext context) => Task.FromResult(new ListTopicSubscriptionsResponse());
 
-        public override Task<ListInputBindingsResponse> ListInputBindings(Empty request, ServerCallContext context) =>
-            Task.FromResult(new ListInputBindingsResponse());
+        public override Task<ListInputBindingsResponse> ListInputBindings(Empty request, ServerCallContext context)
+        {
+            var response = new ListInputBindingsResponse();
+            if (triggers is not null)
+                response.Bindings.AddRange(triggers.BindingNames);
+            return Task.FromResult(response);
+        }
+
+        /// <summary>
+        /// A trigger from one of the announced input bindings: starts a run of its job in the
+        /// background and acknowledges at once, whether the run started or was skipped.
+        /// </summary>
+        public override Task<BindingEventResponse> OnBindingEvent(BindingEventRequest request,
+            ServerCallContext context)
+        {
+            if (triggers?.TryStart(request.Name, DeliveryContext(context.RequestHeaders))
+                is TriggerResult.Started or TriggerResult.Skipped)
+                return Task.FromResult(new BindingEventResponse());
+
+            logger.LogError("Input binding {Binding} triggered no job: no job is registered for it", request.Name);
+            throw new RpcException(new Status(StatusCode.NotFound, $"No job is triggered by input binding '{request.Name}'."));
+        }
 
         public override Task<TopicEventResponse> OnTopicEvent(TopicEventRequest request, ServerCallContext context)
         {
@@ -95,9 +124,14 @@ internal sealed class MessageCallbackServer(
             // message here means the subscription is not the one the block was registered for.
             if (consumer is null)
             {
-                logger.LogError(
-                    "Message {MessageId} was pushed to the single-message callback of a block that consumes in batches; left for redelivery. Check the component's Subscription resource.",
-                    request.Id);
+                if (bulkConsumer is null)
+                    logger.LogError(
+                        "Message {MessageId} was pushed to a component that has no subscription; left for redelivery. Check the component's Subscription resource.",
+                        request.Id);
+                else
+                    logger.LogError(
+                        "Message {MessageId} was pushed to the single-message callback of a block that consumes in batches; left for redelivery. Check the component's Subscription resource.",
+                        request.Id);
                 return Task.FromResult(new TopicEventResponse
                 {
                     Status = TopicEventResponse.Types.TopicEventResponseStatus.Retry
@@ -122,9 +156,14 @@ internal sealed class MessageCallbackServer(
             // not registered for it.
             if (bulkConsumer is null)
             {
-                logger.LogError(
-                    "Batch {BatchId} of {Count} messages was pushed to a block that consumes one message at a time; left for redelivery. Either register it as a bulk loader or drop bulkSubscribe from its Subscription resource.",
-                    request.Id, request.Entries.Count);
+                if (consumer is null)
+                    logger.LogError(
+                        "Batch {BatchId} of {Count} messages was pushed to a component that has no subscription; left for redelivery. Check the component's Subscription resource.",
+                        request.Id, request.Entries.Count);
+                else
+                    logger.LogError(
+                        "Batch {BatchId} of {Count} messages was pushed to a block that consumes one message at a time; left for redelivery. Either register it as a bulk loader or drop bulkSubscribe from its Subscription resource.",
+                        request.Id, request.Entries.Count);
                 var response = new TopicEventBulkResponse();
                 foreach (var entry in request.Entries)
                     response.Statuses.Add(new TopicEventBulkResponseEntry
@@ -141,8 +180,8 @@ internal sealed class MessageCallbackServer(
             return bulkConsumer.HandleAsync(request, context.CancellationToken);
         }
 
-        /// <summary>The trace context of the sidecar's span delivering the message, from the call's
-        /// metadata; <see langword="default"/> when it sent none.</summary>
+        /// <summary>The trace context of the sidecar's span delivering the message or the trigger,
+        /// from the call's metadata; <see langword="default"/> when it sent none.</summary>
         private static ActivityContext DeliveryContext(Metadata headers) =>
             MessageActivity.TryParseTraceContext(headers.GetValue("traceparent"), headers.GetValue("tracestate"),
                 out var context)

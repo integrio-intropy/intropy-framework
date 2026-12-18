@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Intropy.Framework.Hosting.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -46,6 +47,7 @@ internal sealed class SubscriptionHost : IAsyncDisposable
     /// span; <see langword="default"/> for a long-running consumer.</param>
     /// <param name="timeProvider">Time source for the idle clock. Defaults to
     /// <see cref="TimeProvider.System"/>; override in tests.</param>
+    /// <param name="triggers">Jobs the same callback triggers; <see langword="null"/> for none.</param>
     /// <param name="cancellationToken">Cancels the start.</param>
     internal static async Task<SubscriptionHost> StartAsync(
         MessageConsumerSettings settings,
@@ -55,11 +57,12 @@ internal sealed class SubscriptionHost : IAsyncDisposable
         ILoggerFactory loggerFactory,
         ActivityContext run = default,
         TimeProvider? timeProvider = null,
+        JobTriggers? triggers = null,
         CancellationToken cancellationToken = default)
     {
         var consumer = new MessageConsumer(settings, handler, componentName,
             loggerFactory.CreateLogger<MessageConsumer>(), timeProvider, run);
-        var server = new MessageCallbackServer(consumer, bulkConsumer: null, port, loggerFactory);
+        var server = new MessageCallbackServer(consumer, bulkConsumer: null, port, loggerFactory, triggers);
         try
         {
             var listenPort = await server.StartAsync(cancellationToken);

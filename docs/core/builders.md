@@ -363,7 +363,7 @@ services.AddTransactionalIntegration(opts =>
 });
 ```
 
-Registers `TransactionalIntegrationOptions`, `ITopicSubscriber`, and `TransactionalIntegrationJob` as the `IJob` hosted by `JobRunner`. An optional second delegate configures the runner's `JobOptions` (job name, sidecar timeouts).
+Registers `TransactionalIntegrationOptions`, the send side, and `TransactionalIntegrationJob` as the component's `IJob`, run by `RunComponentAsync` once or on triggers. An optional second delegate configures the job's `JobOptions` (job name, trigger binding, sidecar timeouts).
 
 ## See also
 

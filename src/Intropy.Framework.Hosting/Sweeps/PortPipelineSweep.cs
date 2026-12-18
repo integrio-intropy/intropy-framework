@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Intropy.Framework.Hosting.Sweeps;
 
 /// <summary>
-/// One sweep of one of a run-to-completion component's source ports with a pipeline per item:
+/// One sweep of one of a job's source ports with a pipeline per item:
 /// the port's <see cref="ISourceSweep"/> lists and completes the items, and this runs each item
 /// through the component's pipeline. A handled item and an idempotent duplicate are completed; a
 /// failed item stays for the next run. It is a part of a run, not the job itself:
@@ -34,8 +34,8 @@ namespace Intropy.Framework.Hosting.Sweeps;
 /// downstream (through the queue, for a Transactional Integration).
 /// </para>
 /// <para>
-/// Held by a singleton job, it never captures a scoped pipeline. It needs no sidecar; the
-/// <see cref="JobRunner"/> owns the sidecar lifecycle, job tracing, and exit codes.
+/// Held by the run's job, it never captures a scoped pipeline: each item builds its own. It
+/// needs no sidecar; the job's host owns the sidecar lifecycle, job tracing, and exit codes.
 /// </para>
 /// </remarks>
 /// <typeparam name="TPipeline">The pipeline, resolved per item (<see cref="ResolvePipeline"/>).</typeparam>

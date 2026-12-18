@@ -13,14 +13,14 @@ namespace Intropy.Framework.Hosting.Extractor;
 /// <summary>
 /// Registers an extractor: the pipeline, built per item with
 /// <see cref="ExtractorBuilder{TInput,TOutput,TCtx}"/>, and the job that runs each source item
-/// through it, hosted by the run-to-completion runner.
+/// through it, run by <see cref="ComponentHostExtensions.RunComponentAsync"/> once or on triggers.
 /// </summary>
 public static class ExtractorServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers one extractor component for sweep processing hosted by
-    /// <see cref="JobRunner"/>. Only one extractor component may be registered per
-    /// service provider.
+    /// Registers one extractor component for sweep processing, run as a job by
+    /// <see cref="ComponentHostExtensions.RunComponentAsync"/>. Only one extractor component may be
+    /// registered per service provider.
     /// </summary>
     /// <remarks>
     /// The pipeline is built in each item's own scope, so steps resolved from the provider passed to
@@ -237,7 +237,7 @@ public static class ExtractorServiceCollectionExtensions
         options.EnsureValidClaimCheckThreshold(nameof(configureOptions));
         services.AddSingleton(options);
 
-        services.AddSingleton(provider => new ExtractorJob<TCtx>(provider,
+        services.AddScoped(provider => new ExtractorJob<TCtx>(provider,
             provider.GetRequiredService<FrameworkOptions>(), routeFor, contextFactory,
             provider.GetRequiredService<ILoggerFactory>()));
         services.AddJob<ExtractorJob<TCtx>>(configureJob);

@@ -2,14 +2,15 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
+using Intropy.Framework.Hosting.Jobs;
 using Intropy.Framework.Hosting.Sweeps;
 using Intropy.Framework.Hosting.Messaging;
 
 namespace Intropy.Framework.Hosting.Common;
 
 /// <summary>
-/// The Hosting package's metrics: one run-to-completion job run, one swept item, one consumed
-/// message and one gateway request at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
+/// The Hosting package's metrics: one job run or trigger, one swept item, one consumed message and
+/// one gateway request at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
 /// </summary>
 internal static class HostingMetrics
 {
@@ -28,11 +29,15 @@ internal static class HostingMetrics
         [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
 
     private static readonly Counter<long> JobRuns = Meter.CreateCounter<long>(
-        "intropy.job.runs", "{run}", "Run-to-completion job runs, by exit code.");
+        "intropy.job.runs", "{run}", "Job runs, by outcome.");
 
     private static readonly Histogram<double> JobDuration = Meter.CreateHistogram(
-        "intropy.job.duration", "s", "Duration of run-to-completion job runs, sidecar wait and shutdown included.",
+        "intropy.job.duration", "s", "Duration of job runs, by outcome. Waiting for the Dapr sidecar and shutting it down are not included.",
         advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = JobDurationBuckets });
+
+    private static readonly Counter<long> Triggers = Meter.CreateCounter<long>(
+        "intropy.job.triggers", "{trigger}",
+        "Triggers that reached a job, by whether they started a run or were skipped.");
 
     private static readonly Counter<long> SweptItems = Meter.CreateCounter<long>(
         "intropy.sweep.items", "{item}", "Source items swept, of every kind of source (files included), by outcome.");
@@ -71,16 +76,28 @@ internal static class HostingMetrics
         Meter.CreateObservableUpDownCounter("intropy.messaging.active_messages", ObserveActiveMessages, "{message}",
             "Messages a subscribing block is processing.");
 
-    internal static void RecordJobRun(string jobName, int exitCode, TimeSpan duration)
+    /// <summary>Counts a job run and, when it started, records its duration. A run the Dapr sidecar
+    /// never let start has no duration.</summary>
+    internal static void RecordJobRun(string jobName, JobOutcome outcome, TimeSpan? duration = null)
     {
         var tags = new TagList
         {
             { "intropy.job.name", jobName },
-            { "process.exit.code", exitCode }
+            { "intropy.job.outcome", outcome.ToTagValue() }
         };
         JobRuns.Add(1, tags);
-        JobDuration.Record(duration.TotalSeconds, tags);
+        if (duration is { } elapsed)
+            JobDuration.Record(elapsed.TotalSeconds, tags);
     }
+
+    /// <summary>Counts a trigger that reached a job: <paramref name="started"/> when it started a
+    /// run, otherwise skipped.</summary>
+    internal static void RecordJobTrigger(string jobName, bool started) =>
+        Triggers.Add(1, new TagList
+        {
+            { "intropy.job.name", jobName },
+            { "intropy.job.trigger.result", started ? "started" : "skipped" }
+        });
 
     internal static void RecordGatewayRequest(string componentName, string sourcePort, string outcome,
         TimeSpan duration)

@@ -11,33 +11,52 @@ namespace Intropy.Framework.Hosting.TransactionalIntegration;
 /// bound its queue, as on a first deploy or after the queue was deleted. An item completed after
 /// such a publish is lost. So before the sweep, the gate publishes probes through the receive
 /// side's enqueuer until one of this run's probes reaches the send side. An old queued message
-/// proves consumption works, not that the current publisher reaches the queue. This is a startup
-/// check, not a guarantee against the queue disappearing later. Only one job instance should
-/// consume the internal queue at a time; competing consumers can receive each other's probes.
+/// proves consumption works, not that the current publisher reaches the queue. This is a check at
+/// the start of each run, not a guarantee against the queue disappearing later. Only one job
+/// instance should consume the internal queue at a time; competing consumers can receive each
+/// other's probes.
 /// </summary>
-/// <param name="probe">The receive side's enqueuer, which publishes the probes.</param>
+/// <remarks>
+/// The send side reports every probe it receives to <see cref="Delivered"/>, which passes it on to
+/// the check of the run in progress, if any. Probes that arrive between runs, or from an earlier
+/// run, are ignored.
+/// </remarks>
+/// <param name="probe">The receive side's enqueuer, which publishes the probes;
+/// <see langword="null"/> when it cannot be probed, and the runs sweep unchecked.</param>
 /// <param name="readyTimeout">How long to wait for a delivery before giving up on the run.</param>
 /// <param name="probeInterval">How long to wait for a probe before publishing another: earlier
 /// probes may have been discarded for the very reason the gate exists.</param>
 /// <param name="logger">Logs the probing.</param>
 /// <param name="timeProvider">Time source for the waits. Defaults to <see cref="TimeProvider.System"/>.</param>
 internal sealed class InternalQueueReadinessGate(
-    IInternalQueueProbe probe,
+    IInternalQueueProbe? probe,
     TimeSpan readyTimeout,
     TimeSpan probeInterval,
     ILogger logger,
     TimeProvider? timeProvider = null)
 {
-    private readonly IInternalQueueProbe _probe = probe;
+    private readonly IInternalQueueProbe? _probe = probe;
     private readonly TimeSpan _readyTimeout = readyTimeout;
     private readonly TimeSpan _probeInterval = probeInterval;
     private readonly ILogger _logger = logger;
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private ReadinessCheck? _active;
 
-    /// <summary>Creates one run's readiness check without publishing: hand
-    /// <see cref="ReadinessCheck.Delivered"/> to the send side to report probe ids, and call
-    /// <see cref="ReadinessCheck.WaitAsync"/> to begin probing before sweeping.</summary>
-    internal ReadinessCheck CreateCheck() => new(this);
+    /// <summary>Creates the readiness check of the run that is starting, without publishing, and
+    /// makes it the one probe deliveries are reported to. Call <see cref="ReadinessCheck.WaitAsync"/>
+    /// to begin probing before sweeping.</summary>
+    /// <returns>The check, or <see langword="null"/> when the enqueuer cannot be probed.</returns>
+    internal ReadinessCheck? CreateCheck()
+    {
+        if (_probe is null)
+            return null;
+        var check = new ReadinessCheck(this);
+        Volatile.Write(ref _active, check);
+        return check;
+    }
+
+    /// <summary>Reports a probe the send side received to the check of the run in progress.</summary>
+    internal void Delivered(string probeId) => Volatile.Read(ref _active)?.Delivered(probeId);
 
     /// <summary>One run's internal queue readiness check.</summary>
     internal sealed class ReadinessCheck
@@ -61,6 +80,18 @@ internal sealed class InternalQueueReadinessGate(
         /// timeout: the run must not sweep.</exception>
         internal async Task WaitAsync(CancellationToken ct)
         {
+            try
+            {
+                await ProbeAsync(ct);
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _gate._active, null, this);
+            }
+        }
+
+        private async Task ProbeAsync(CancellationToken ct)
+        {
             using var deadline = new CancellationTokenSource(_gate._readyTimeout, _gate._time);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
             var probes = 0;
@@ -74,7 +105,7 @@ internal sealed class InternalQueueReadinessGate(
                     _probeIds.TryAdd(probeId, 0);
                     try
                     {
-                        await _gate._probe.PublishProbeAsync(probeId, wait.Token);
+                        await _gate._probe!.PublishProbeAsync(probeId, wait.Token);
                         probes++;
                         _gate._logger.LogDebug("Published internal queue probe {ProbeId}", probeId);
                     }

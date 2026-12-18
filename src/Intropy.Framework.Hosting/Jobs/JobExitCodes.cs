@@ -1,20 +1,21 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Process exit codes produced by <see cref="JobRunner"/>.
+/// Process exit codes of a job run by <see cref="ComponentHostExtensions.RunComponentAsync"/>.
 /// </summary>
 public static class JobExitCodes
 {
     /// <summary>
-    /// The job succeeded, had nothing to do, or the host cancelled it. Host
-    /// cancellation is a success by design: the integration is idempotent, and the
-    /// next scheduled run picks up whatever was left.
+    /// The run completed, had nothing to do, or the host cancelled it. A run completes even when
+    /// some of its items failed: those are counted in <see cref="RunSummary.Failed"/> and left for
+    /// the next run. Host cancellation is a success by design: the integration is idempotent, and
+    /// the next scheduled run picks up whatever was left.
     /// </summary>
     public const int Success = 0;
 
     /// <summary>
-    /// The job itself failed: it threw an unhandled exception, or reported
-    /// <see cref="RunSummary.Failed"/> greater than zero.
+    /// The run failed: the job threw an unhandled exception, for example because a source port
+    /// could not be swept at all.
     /// </summary>
     public const int JobFailure = 1;
 

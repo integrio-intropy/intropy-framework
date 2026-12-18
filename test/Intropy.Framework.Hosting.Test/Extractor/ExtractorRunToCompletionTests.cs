@@ -37,7 +37,8 @@ public class ExtractorRunToCompletionTests
         // The explicit composition check resolves the full graph in a scope, without a sidecar.
         await provider.ValidateExtractorCompositionAsync<ExtractorTestProcess.Input, ExtractorTestProcess.Output, ExtractorTestProcess.TestContext>();
 
-        var job = provider.GetRequiredService<IJob>();
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
         Assert.IsType<ExtractorJob<ExtractorTestProcess.TestContext>>(job);
         Assert.Equal("orders-extractor", provider.GetRequiredService<JobOptions>().JobName);
         Assert.Empty(provider.GetRequiredService<DaprClient>().ReceivedCalls()); // no external calls
@@ -163,7 +164,7 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task Runner_EmptySourceFile_ResultsInExitOne()
+    public async Task Runner_EmptySourceFile_FailsTheItem_NotTheRun()
     {
         var (provider, fakes) = BuildRegistration();
         fakes.Files.AddFile("order-1.json", string.Empty);
@@ -171,15 +172,15 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An empty source file reads as string.Empty on every adapter and is a stuck file:
-        // the run fails with exit 1 and the file stays for the next run.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // An empty source file reads as string.Empty on every adapter and is a stuck file: it
+        // stays for the next run, and the run itself completes.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
         Assert.Empty(fakes.Topic.Events);
     }
 
     [Fact]
-    public async Task Runner_FileFailures_ResultInExitOne()
+    public async Task Runner_FileFailures_LeaveTheFiles_AndTheRunCompletes()
     {
         var (provider, fakes) = BuildRegistration();
         fakes.Files.AddFile("order-1.json", ValidInput);
@@ -188,12 +189,12 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
     }
 
     [Fact]
-    public async Task Runner_CancelledAfterRecordedFailures_ExitsOne()
+    public async Task Runner_CancelledAfterRecordedFailures_ExitsZero_AndPublishesNothing()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("broken.json", ValidInput);
@@ -211,13 +212,13 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync(cts.Token);
 
-        // Cancellation must not erase previously recorded failures.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // Host cancellation ends the run as interrupted; the failed files stay for the next run.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.Empty(fakes.Topic.Events);
     }
 
     [Fact]
-    public async Task Runner_UnexpectedCancellationWithoutHostRequest_CountsAsFailure_ExitsOne()
+    public async Task Runner_UnexpectedCancellationWithoutHostRequest_FailsTheItem()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("order-1.json", ValidInput);
@@ -233,9 +234,9 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An OperationCanceledException with no host cancellation must not become a
-        // successful run: the file failed.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // An OperationCanceledException with no host cancellation fails the file, which stays
+        // for the next run; it is not mistaken for host cancellation.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
     }
 
@@ -263,7 +264,7 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task Runner_ScopeCleanupCancellationAfterFailures_StillExitsOne()
+    public async Task Runner_ScopeCleanupCancellationAfterFailures_FailsTheItem_NotTheRun()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("broken.json", ValidInput);
@@ -283,8 +284,9 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An escaping cleanup OCE never hides the recorded failure: it maps to exit 1.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // The cleanup cancellation fails the item whose scope it came from, not the run.
+        Assert.Equal(JobExitCodes.Success, exitCode);
+        Assert.True(fakes.Files.Files.ContainsKey("broken.json"));
     }
 
     [Fact]
@@ -323,7 +325,8 @@ public class ExtractorRunToCompletionTests
         services.RemoveAllKeyed<IFileAdapter>(ExtractorSweepTestProcess.SourceKey);
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         await using var _ = provider.ConfigureAwait(false);
-        var job = provider.GetRequiredService<IJob>();
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => job.ExecuteAsync(CancellationToken.None));
@@ -335,16 +338,18 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task SingletonJob_DoesNotCaptureAScopedPipeline()
+    public async Task ScopedJob_DoesNotCaptureAScopedPipeline()
     {
         var (provider, fakes) = BuildRegistration();
-        var job = provider.GetRequiredService<IJob>(); // singleton resolution must succeed
 
-        // The scoped pipeline is not resolvable from the root provider.
+        // The job and the pipeline are scoped: neither resolves from the root provider.
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IJob>());
         Assert.Throws<InvalidOperationException>(() =>
             provider.GetRequiredService<Extractor<ExtractorTestProcess.Input, ExtractorTestProcess.Output, ExtractorTestProcess.TestContext>>());
 
-        // But the single instance drives fresh per-file scopes end to end.
+        // The run's job drives fresh per-file scopes end to end.
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
         fakes.Files.AddFile("order-1.json", ValidInput);
         fakes.Files.AddFile("order-2.json", ValidInput);
         var summary = await job.ExecuteAsync(CancellationToken.None);

@@ -14,7 +14,7 @@ This guide walks you through building a complete Transactional Integration with 
 dotnet add package Intropy.Framework.Hosting
 ```
 
-The Hosting package provides `AddTransactionalIntegration` and the `JobRunner` that hosts it, and transitively brings in Blocks, Adapters, and Core. If you only need the pipeline engine without the TI lifecycle, install `Intropy.Framework.Blocks` (or just `Intropy.Framework.Core`) instead.
+The Hosting package provides `AddTransactionalIntegration` and `RunComponentAsync`, which runs it, and transitively brings in Blocks, Adapters, and Core. If you only need the pipeline engine without the TI lifecycle, install `Intropy.Framework.Blocks` (or just `Intropy.Framework.Core`) instead.
 
 ## Register framework services
 
@@ -35,7 +35,7 @@ builder.Services.AddTransactionalIntegration(opts =>
 
 To export traces and metrics, configure OpenTelemetry with [Intropy.Telemetry](https://github.com/integrio-intropy/intropy-telemetry). Use the component name as its `ServiceName`, and add the framework's meters. See [Observability](concepts/observability.md#collecting-the-telemetry).
 
-`AddTransactionalIntegration` registers the lifecycle as a run-to-completion job, together with the `JobRunner` that hosts it. `DaprPubSubName` and `DaprTopicName` are optional. If you don't set them, they default to the internal queue that the system topology generates for the component: the pub/sub and topic the deployment names, `PubSubName` and `TopicName` (the topology names the topic `internal-<component>`). For a transactional integration that is the system's internal-queue pub/sub, separate from the bus because an internal queue has a single consumer: on Azure Service Bus it deploys as a queue component and the bus as a topic component. Without `PubSubName` and `DaprPubSubName`, or without `TopicName` and `DaprTopicName`, registration fails. Each integration gets its own topic because the broker separates queues by topic, not by Dapr component.
+`AddTransactionalIntegration` registers the send side and the integration's job, which sweeps the source. `DaprPubSubName` and `DaprTopicName` are optional. If you don't set them, they default to the internal queue that the system topology generates for the component: the pub/sub and topic the deployment names, `PubSubName` and `TopicName` (the topology names the topic `internal-<component>`). For a transactional integration that is the system's internal-queue pub/sub, separate from the bus because an internal queue has a single consumer: on Azure Service Bus it deploys as a queue component and the bus as a topic component. Without `PubSubName` and `DaprPubSubName`, or without `TopicName` and `DaprTopicName`, registration fails. Each integration gets its own topic because the broker separates queues by topic, not by Dapr component.
 
 ## Define your data models
 
@@ -207,13 +207,17 @@ All builder methods are required. The builder throws `InvalidOperationException`
 
 ## Run it
 
-The `JobRunner` hosts the lifecycle. Run it through the host, and return its exit code:
+Run the component through its host, and return the exit code:
 
 ```csharp
-return await app.RunToCompletionAsync();
+return await app.RunComponentAsync();
 ```
 
-`RunToCompletionAsync()` starts the host, runs the job, and stops and disposes the host afterwards. Starting it creates the OpenTelemetry providers, and disposing it flushes them, so the run's traces reach your backend before the process exits. SIGTERM cancels the job. The runner waits for the Dapr sidecar, runs the receive pipeline to discover and enqueue source items, subscribes to the pub/sub topic to trigger the send pipeline for each message, and shuts down after an idle timeout. It returns `0` on success (or when the host cancels), `1` on failure, when source files were left in place, or when messages were left for redelivery (returned for retry, or still in flight when the grace period ended), and `2` when the sidecar never became available.
+`RunComponentAsync()` starts the host, runs the component, and stops and disposes the host afterwards. Starting it creates the OpenTelemetry providers, and disposing it flushes them, so the run's traces reach your backend before the process exits. SIGTERM stops the component.
+
+By default the job runs once, as a Kubernetes CronJob would run it: the host serves the send side, waits for the Dapr sidecar, runs the receive pipeline to discover and enqueue source items, consumes the queue through the send pipeline until it has been idle for `IdleTimeout`, and shuts down. It returns `0` when the run completed (even if some files or messages failed: those stay for the next run and are reported per item) or when the host cancelled it, `1` when the run failed, and `2` when the sidecar or the internal queue never became available.
+
+Set `INTROPY_JOB_MODE=triggered` to run the same image as a long-lived Deployment instead: the send side consumes all the time, and each event of the Dapr input binding `order-processor-trigger` (a `bindings.cron` component, for example) runs the job. See [Run modes](https://github.com/integrio-intropy/intropy-framework/blob/main/src/Intropy.Framework.Hosting/README.md#run-modes) in the Hosting README.
 
 ## Handle results
 

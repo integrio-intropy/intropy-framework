@@ -8,14 +8,18 @@ using Microsoft.Extensions.Logging;
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Extension methods for configuring run-to-completion job hosting in the service collection.
+/// Extension methods for registering a job in the service collection.
 /// </summary>
 public static class JobServiceCollectionExtensions
 {
     /// <summary>
-    /// Adds a run-to-completion job host to the service collection.
-    /// <typeparamref name="TJob"/> is registered as a singleton if not already registered,
-    /// so an explicit registration (e.g. a pre-built instance) takes precedence.
+    /// Adds a job to the service collection. The deployment decides how it runs, with the
+    /// <c>INTROPY_JOB_MODE</c> environment variable: <c>once</c> (the default) runs it once and
+    /// exits, <c>triggered</c> runs it each time its Dapr input binding
+    /// (<see cref="JobOptions.TriggerBinding"/>) triggers it, until the host stops. Each run resolves <typeparamref name="TJob"/> in a new
+    /// DI scope, so the job and its scoped dependencies belong to one run. <typeparamref name="TJob"/>
+    /// is registered as scoped if not already registered, so an explicit registration takes
+    /// precedence; a singleton registration makes the job one instance shared by every run.
     /// </summary>
     /// <typeparam name="TJob">The <see cref="IJob"/> implementation to host.</typeparam>
     /// <param name="services">The service collection to add services to.</param>
@@ -34,6 +38,8 @@ public static class JobServiceCollectionExtensions
         ComponentRegistration.EnsureNoOther(services, "job");
 
         var options = new JobOptions();
+        if (JobOptions.ParseMode(Environment.GetEnvironmentVariable(JobOptions.ModeEnvironmentVariable)) is { } mode)
+            options.Mode = mode;
         if (JobOptions.ParseSidecarShutdown(
                 Environment.GetEnvironmentVariable(JobOptions.SidecarShutdownEnvironmentVariable)) is { } shutdown)
             options.SidecarShutdown = shutdown;
@@ -41,38 +47,64 @@ public static class JobServiceCollectionExtensions
                 Environment.GetEnvironmentVariable(JobOptions.SidecarTimeoutEnvironmentVariable)) is { } timeout)
             options.SidecarTimeout = timeout;
         configureOptions?.Invoke(options);
+        ComponentRegistration.EnsureValidCallbackPort(options.CallbackPort, nameof(JobOptions), nameof(configureOptions));
+        // A component whose subscription serves the callback registers the marker first, and its
+        // subscription's options decide the port.
+        var subscriptionServesCallback = services.Any(d => d.ServiceType == typeof(TriggersServedBySubscription));
+        if (subscriptionServesCallback && options.CallbackPort is not null)
+            throw new ArgumentException(
+                $"{nameof(JobOptions)}.{nameof(JobOptions.CallbackPort)} does not apply to a component whose subscription " +
+                "serves the app callback. Set the subscription's CallbackPort (TransactionalIntegrationOptions.CallbackPort) instead.",
+                nameof(configureOptions));
 
         // The component name is only known once the provider is built (FrameworkOptions is
-        // options-bound), so the default job name is resolved then — in a new instance, never
-        // by mutating the configured one: the registered options are fixed once resolved.
+        // options-bound), so the job name and the names defaulted from it are resolved then — in
+        // a new instance, never by mutating the configured one.
         services.AddSingleton(sp =>
         {
-            if (!string.IsNullOrEmpty(options.JobName))
-                return options;
-            return sp.GetService<FrameworkOptions>()?.ComponentName is { Length: > 0 } componentName
-                ? new JobOptions
-                {
-                    JobName = componentName,
-                    SidecarTimeout = options.SidecarTimeout,
-                    SidecarShutdownTimeout = options.SidecarShutdownTimeout,
-                    SidecarShutdown = options.SidecarShutdown,
-                }
-                : throw new InvalidOperationException(
-                    "JobName is not configured and no component name is registered. Call AddIntropyFramework or set JobName.");
+            var jobName = !string.IsNullOrEmpty(options.JobName)
+                ? options.JobName
+                : sp.GetService<FrameworkOptions>()?.ComponentName is { Length: > 0 } componentName
+                    ? componentName
+                    : throw new InvalidOperationException(
+                        "JobName is not configured and no component name is registered. Call AddIntropyFramework or set JobName.");
+            return options.Named(jobName);
         });
 
-        services.TryAddSingleton<TJob>();
-        services.AddSingleton<IJob>(sp => sp.GetRequiredService<TJob>());
+        services.TryAddScoped<TJob>();
+        services.AddScoped<IJob>(sp => sp.GetRequiredService<TJob>());
+        services.AddSingleton(sp => new JobRegistration(typeof(TJob), sp.GetRequiredService<JobOptions>()));
+        services.AddSingleton(sp => new JobRun(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<JobRegistration>(),
+            sp.GetRequiredService<ILoggerFactory>()));
 
-        services.AddSingleton<JobRunner>(sp =>
+        if (options.Mode == JobMode.Once)
         {
-            var daprClient = sp.GetRequiredService<DaprClient>();
-            var job = sp.GetRequiredService<IJob>();
-            var runnerOptions = sp.GetRequiredService<JobOptions>();
-            var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
+            services.AddSingleton<JobRunner>(sp => new JobRunner(
+                sp.GetRequiredService<DaprClient>(),
+                sp.GetRequiredService<JobRun>(),
+                sp.GetRequiredService<JobRegistration>(),
+                sp.GetRequiredService<ILoggerFactory>(),
+                sp.GetServices<IDrainBeforeExit>()));
+            return services;
+        }
 
-            return new JobRunner(daprClient, job, runnerOptions, loggerFactory);
+        services.AddSingleton(sp =>
+        {
+            var registration = sp.GetRequiredService<JobRegistration>();
+            var run = sp.GetRequiredService<JobRun>();
+            return new JobTriggers(
+                [new JobTrigger(registration.Options.TriggerBinding, registration.Options.JobName, run.ExecuteAsync)],
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger<JobTriggers>());
         });
+        // The subscription's callback serves the triggers too, when there is one.
+        services.AddHostedService(sp => new TriggeredJobService(
+            sp.GetRequiredService<JobRun>(),
+            sp.GetRequiredService<JobRegistration>(),
+            sp.GetRequiredService<JobTriggers>(),
+            !subscriptionServesCallback,
+            sp.GetRequiredService<ILoggerFactory>()));
 
         return services;
     }

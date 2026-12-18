@@ -49,7 +49,7 @@ namespace Intropy.Framework.Hosting.FileSweeps;
 /// continue downstream (through the queue, for a Transactional Integration).
 /// </para>
 /// </remarks>
-/// <param name="provider">The root provider: the source adapter and every file scope come from it.</param>
+/// <param name="provider">The run's provider: the source adapter and every file scope come from it.</param>
 /// <param name="sourcePort">The source port: the key of the <see cref="IFileAdapter"/> registered for it.</param>
 /// <param name="componentName">The component name, for logs and errors.</param>
 /// <param name="completion">What happens to a consumed or duplicate source file.</param>
@@ -82,7 +82,7 @@ public sealed class FileSweep(
         return Task.CompletedTask;
     }
 
-    /// <summary>Lists the source through its adapter, resolved from the root provider.</summary>
+    /// <summary>Lists the source through its adapter, resolved from the run's provider.</summary>
     protected override async IAsyncEnumerable<FileEntry> ListAsync([EnumeratorCancellation] CancellationToken ct)
     {
         var source = Source;

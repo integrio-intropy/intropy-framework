@@ -2,7 +2,7 @@
 
 Runtime orchestration for [Intropy.Framework](https://github.com/integrio-intropy/intropy-framework) pipelines.
 
-Handles the integration host lifecycle: waits for the Dapr sidecar, runs the pipeline, subscribes to message topics, applies idle timeouts, and shuts down cleanly.
+Handles the integration host lifecycle: runs a component's job once or on triggers, waits for the Dapr sidecar, subscribes to message topics, applies idle timeouts, and shuts down cleanly.
 
 ## Install
 
@@ -14,11 +14,42 @@ dotnet add package Intropy.Framework.Hosting
 
 A Dapr sidecar. Used together with `Intropy.Framework.Blocks` to run TransactionalIntegration and similar long-running pipelines.
 
-## Run-to-completion jobs
+## Running a component
 
-`JobRunner` hosts workloads that do one sweep and exit — scheduled externally (system host locally, Kubernetes CronJob in production). It waits for the sidecar, executes an `IJob` inside a traced activity, shuts the sidecar down (bounded, so a wedged sidecar cannot hang the job), and maps the outcome to an exit code.
+Every component ends `Program.cs` the same way: build a generic host and return
+`RunComponentAsync()`.
 
-Jobs are expected to be idempotent. Implement `IJob` and return a `RunSummary`:
+```csharp
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddDaprClient();
+builder.Services.AddIntropyFramework(o => { o.ComponentName = "my-extractor"; o.ServiceNamespace = "example"; });
+builder.Services.AddJob<MyExtractorJob>(); // or AddExtractor, AddTransactionalIntegration, AddLoader, ...
+
+using var host = builder.Build();
+return await host.RunComponentAsync();
+```
+
+`RunComponentAsync` starts the host, runs the component, and stops and disposes the host. Starting
+the host creates the OpenTelemetry providers (the hosting integration does it in a hosted service);
+disposing it flushes them, so the last traces and metrics reach the backend before the process
+exits. SIGTERM stops the component.
+
+- **A job run once** returns the run's exit code (see [Exit codes](#exit-codes)).
+- **Anything else** — a job run on triggers, a loader, a gateway — runs until the host is asked to
+  stop and returns `Environment.ExitCode`.
+- A host that cannot be configured or started returns `2`.
+
+### Migrating from RunToCompletionAsync
+
+`RunToCompletionAsync` is replaced by `RunComponentAsync`, in the `Intropy.Framework.Hosting`
+namespace. `JobRunner` is internal: a component built on a bare `ServiceProvider` that called
+`JobRunner.RunAsync` moves to a generic host as above. Wrapping the run in Intropy.Telemetry's
+`OpenTelemetryScope` is not needed: disposing the host flushes the providers.
+
+## Jobs
+
+A job does one sweep of work. Implement `IJob` and return a `RunSummary`; jobs are expected to be
+idempotent:
 
 ```csharp
 public class MyExtractorJob : IJob
@@ -31,46 +62,76 @@ public class MyExtractorJob : IJob
 }
 ```
 
-Wire it up in `Program.cs`. The component owns the cancellation token (e.g. SIGTERM wiring); the framework deliberately does not abstract console-host plumbing.
+`AddExtractor` and `AddTransactionalIntegration` register their own job; `AddJob<TJob>` registers
+yours. The job is named after the component unless `JobOptions.JobName` says otherwise. One job is
+supported per process.
 
-```csharp
-var services = new ServiceCollection();
-services.AddDaprClient();
-services.AddIntropyFramework(o => { o.ComponentName = "my-extractor"; o.ServiceNamespace = "example"; });
-services.AddJob<MyExtractorJob>(); // job name: the component name, or set o.JobName
+### Run modes
 
-await using var provider = services.BuildServiceProvider();
-return await provider.GetRequiredService<JobRunner>().RunAsync(ct);
-```
+The deployment decides how the process runs its job, with the `INTROPY_JOB_MODE` environment
+variable. Registrations, pipelines and `IJob` implementations are the same in both modes: the same
+image runs either way.
 
-With a bare `ServiceProvider` like this, nothing flushes the OpenTelemetry providers before the
-process exits. With [Intropy.Telemetry](https://github.com/integrio-intropy/intropy-telemetry), wrap
-the run in its `OpenTelemetryScope`, which flushes them when it is disposed:
+| `INTROPY_JOB_MODE` | The process | Deployed as |
+|---|---|---|
+| `once` (default) | Waits for the sidecar, runs the job once, shuts the sidecar down, and exits with the run's exit code | A Kubernetes CronJob, or a local run |
+| `triggered` | Runs until it is stopped, and runs the job each time its Dapr input binding triggers it | A Kubernetes Deployment with a trigger component |
 
-```csharp
-int exitCode;
-using (new OpenTelemetryScope(provider))
-    exitCode = await provider.GetRequiredService<JobRunner>().RunAsync(ct);
-return exitCode;
-```
+Any other value fails at startup.
 
-With a generic host, `host.RunToCompletionAsync(ct)` does this for you: it starts the host,
-cancels the job when the host is asked to stop (SIGTERM), and stops and disposes the host
-afterwards. Use it when you export telemetry through the OpenTelemetry hosting integration, which
-Intropy.Telemetry uses: its providers are only created when the host starts, and only flushed when
-the host is disposed.
+### One DI scope per run
 
-`AddJob` registers the job as a singleton if you haven't. Register it yourself first if you need control over construction — your registration takes precedence.
+Each run resolves the job in a new DI scope: the job and its scoped dependencies belong to one run.
+`AddJob` registers the job as scoped if you haven't registered it yourself. The framework's own
+jobs, the Transactional Integration's receive side and polled sources (`AddPolledSource`) are
+scoped too, and every item still gets its own scope inside the run.
+
+Singletons live as long as the process. Run once, that is one run; run on triggers, a singleton is
+shared by every run. Keep per-run state out of singletons — including a job you register yourself
+as a singleton, which every run then shares.
+
+### Run outcomes
+
+Every run ends with one outcome, tagged `intropy.job.outcome` on the job's span and metrics:
+
+| Outcome | When | Exit code (run once) |
+|---|---|---|
+| `completed` | The run did its work, whatever happened to individual items | 0 |
+| `failed` | The job threw: for example a source port could not be listed, or the pipeline could not be built | 1 |
+| `unavailable` | The Dapr sidecar never became available, or the Transactional Integration's internal queue never delivered a probe | 2 |
+| `interrupted` | The host is stopping (SIGTERM). Not a failure: the job is idempotent and the next run picks up what was left | 0 |
+
+Items the run could not handle do not fail it. They are counted in `RunSummary.Failed`, logged,
+left for the next run, and reported per item: `intropy.sweep.items` and each item's span for
+swept items, `messaging.client.consumed.messages` for messages. Alert on those. A custom job that
+must fail its run throws. Skipped items (e.g. duplicates detected by idempotency) are not failures
+either: count them in `RunSummary.Skipped` so the summary log line and trace tags stay honest.
 
 ### Exit codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success, nothing to do, or cancelled. Cancellation is success **by design**: the job is idempotent and decided it does not need to process (e.g. duplicates detected), so the scheduler must not retry. |
-| 1 | Job failure: the job threw, or `RunSummary.Failed` was greater than zero. For a Transactional Integration, `Failed` counts files left in place and messages the run left for redelivery. |
-| 2 | Infrastructure failure: the Dapr sidecar never became available, or the Transactional Integration's internal queue never delivered a probe before the readiness deadline. In the latter case, no source file is swept. |
+| 0 | The run completed (even with failed items), had nothing to do, or was cancelled. Cancellation is success **by design**: the job is idempotent, so the scheduler must not retry. |
+| 1 | The run failed: the job threw. |
+| 2 | Infrastructure failure: the Dapr sidecar never became available, the Transactional Integration's internal queue never delivered a probe (no source file is swept), or the host could not be configured or started. |
 
-A failed sidecar shutdown is logged but never changes the exit code — the job's outcome stands.
+A failed sidecar shutdown is logged but never changes the exit code — the run's outcome stands.
+
+### Migrating: item failures and job metrics
+
+Before this version a run with `RunSummary.Failed` greater than zero exited `1`, and
+`intropy.job.runs` / `intropy.job.duration` were tagged `process.exit.code`. Now such a run
+exits `0`, the metrics carry `intropy.job.outcome`, and `intropy.job.duration` covers the run itself,
+without the sidecar wait and shutdown. Move alerts on exit code `1` to the per-item metrics, and
+relabel dashboards from `process.exit.code` to `intropy.job.outcome`. A Kubernetes Job no longer
+retries a run because of failed items: the next scheduled run picks them up.
+
+## Running a job once
+
+With `INTROPY_JOB_MODE` unset (or `once`), the process waits for the sidecar, runs the job, finishes
+what the run left in flight (a Transactional Integration's send side drains its queue), shuts the
+sidecar down (bounded, so a wedged sidecar cannot hang the job), and exits with the run's exit code.
+Schedule it with a Kubernetes CronJob, with `concurrencyPolicy: Forbid` so runs never overlap.
 
 ### Waiting for the sidecar
 
@@ -91,7 +152,6 @@ set in code wins, and any other value fails at startup.
 |---|---|---|
 | `restartPolicy: Never` | `Always` (default) | The retry is a new pod. This pod only completes once the sidecar has stopped. |
 | `restartPolicy: OnFailure` | `OnSuccess` | The retry restarts the app in the same pod. A sidecar that exited cleanly is not restarted, so every retry would wait for a sidecar that never comes. |
-
 | Either, with the sidecar as a Kubernetes native sidecar | `Never` | The kubelet stops a native sidecar when the app exits. A shutdown call only makes the kubelet restart it once more before the pod ends. |
 
 `OnSuccess` under `restartPolicy: Never` leaves the sidecar running after a failed run, and the pod
@@ -102,31 +162,139 @@ not stop a sidecar that starts afterwards: it waits for the app without a time l
 never completes. Run the sidecar as a native sidecar (`dapr.io/enable-native-sidecar: "true"`), or
 bound the Job with `activeDeadlineSeconds`.
 
-### Counting skipped items
+## Running a job on triggers
 
-The framework cannot infer duplicate detection — component code must count `StepResult<T>.Cancelled`
-outcomes itself and report them in `RunSummary.Skipped`. Skipped items (e.g. duplicates
-detected by idempotency) never affect the exit code, but keep the summary log line and trace
-tags honest.
+With `INTROPY_JOB_MODE=triggered`, the process is long-lived. It serves the Dapr app callback, and
+each event of the job's input binding starts one run. The binding is named
+`JobOptions.TriggerBinding`, by default `{JobName}-trigger` (for a component named
+`orders-extractor`, `orders-extractor-trigger`). The schedule lives in that binding, not in the app.
+
+- **Acknowledged at once.** A trigger is acknowledged as soon as it arrives; the run continues in
+  the background. The sidecar does not wait for a run to finish.
+- **Runs never overlap.** A trigger that arrives while the job is running is skipped, logged, and
+  counted on `intropy.job.triggers` with `intropy.job.trigger.result=skipped`. This only holds
+  inside one pod: run one replica.
+- **Traced.** The run's span continues the trace context the sidecar sends with the trigger.
+- **No sidecar wait or shutdown.** A trigger comes from the sidecar, so there is nothing to wait
+  for; Kubernetes stops the sidecar with the pod. `SidecarTimeout`, `SidecarShutdown` and
+  `SidecarShutdownTimeout` do not apply, and a startup log line says so.
+- **Validated at startup.** The job is resolved once when the host starts: a job that cannot be
+  composed stops the process with exit code 2 before the first trigger. Triggers are accepted only
+  after this check; one that arrives earlier is acknowledged and skipped.
+- **Stopping.** SIGTERM stops accepting triggers, cancels the run in progress (`interrupted`), and
+  waits for it up to the host's shutdown timeout (`HostOptions.ShutdownTimeout`, 30 seconds by
+  default; a Transactional Integration raises it to its `PostIdleGracePeriod` plus 15 seconds). A
+  run still going after that is abandoned while the host shuts down, and the item it was handling
+  is retried on the next run. The process exits 0. Raise the shutdown timeout for items that take
+  longer to finish, and keep `terminationGracePeriodSeconds` above it.
+
+The callback listens on `JobOptions.CallbackPort`, else `APP_PORT`, else 8080. A Transactional
+Integration serves the trigger on its send side's callback (`TransactionalIntegrationOptions.CallbackPort`);
+setting `JobOptions.CallbackPort` on it fails registration.
+An input binding other than the job's, scoped to the same app, is refused with `NotFound`.
+
+### Manifests
+
+A Deployment with one replica, recreated rather than rolled, and the sidecar's app channel:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-extractor
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        dapr.io/enabled: "true"
+        dapr.io/app-id: orders-extractor
+        dapr.io/app-port: "8080"
+        dapr.io/app-protocol: grpc
+    spec:
+      terminationGracePeriodSeconds: 90 # at least the host's shutdown timeout
+      containers:
+        - name: orders-extractor
+          env:
+            - name: INTROPY_JOB_MODE
+              value: triggered
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+```
+
+and the trigger, a Dapr input binding scoped to the app:
+
+```yaml
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: orders-extractor-trigger
+spec:
+  type: bindings.cron
+  version: v1
+  metadata:
+    - name: schedule
+      value: "0 */15 * * * *"
+    - name: direction
+      value: input
+scopes:
+  - orders-extractor
+```
+
+- The cron format has **six fields, seconds first**, and runs in UTC unless the schedule starts
+  with `CRON_TZ=`. A Kubernetes CronJob schedule (five fields) means something else here.
+- `@every` and `@daily` count from when the sidecar starts the binding, so a restart restarts the
+  interval. Use an absolute schedule for anything longer than a few minutes.
+- A trigger that falls due while the pod is down is not delivered later; the next one picks up
+  what was left.
+- Each sidecar fires its own triggers: keep `replicas: 1`. A Transactional Integration needs one
+  active instance per internal queue anyway.
+
+## Transactional Integration send side
+
+The send side consumes the integration's queue for as long as the host runs: the callback starts
+with the host, so messages left by an earlier run are consumed straight away. Each run of the job
+probes the internal queue (see below) and sweeps the source; it does not consume the queue itself.
+
+- **Run once**, the process drains the send side after the run and before the sidecar shuts down:
+  it consumes until the queue has been idle for `IdleTimeout`, then gives messages in flight
+  `PostIdleGracePeriod` to finish. A run whose sweep failed is drained too, so the messages it did
+  publish are delivered.
+- **Run on triggers**, the send side consumes all the time; `IdleTimeout` does not apply. On SIGTERM,
+  messages in flight get `PostIdleGracePeriod`.
+
+The host's shutdown timeout is raised to cover `PostIdleGracePeriod`.
+
+### Migrating: the Transactional Integration's run summary
+
+A run's summary now counts source files only. Message outcomes are reported per message
+(`messaging.client.consumed.messages` and each message's span), and the job span no longer carries
+`intropy.messages.processed`, `.failed` and `.skipped`. Messages left for redelivery no longer make
+the run exit 1.
 
 ## Transactional Integration internal queue readiness
 
-Before sweeping source files, the built-in Dapr enqueuer publishes harmless probes through the
-same internal queue as the files. Only delivery of a probe issued by the current run unlocks the
-sweep; old business messages and leftover probes cannot prove the current publisher reaches the
-queue. Retries use fresh message ids to avoid broker duplicate detection. Probes are acknowledged
-without running the send pipeline and excluded from the run summary.
+Before sweeping source files, each run publishes harmless probes through the built-in Dapr
+enqueuer, the same internal queue as the files. Only delivery of a probe issued by the current run
+unlocks the sweep; old business messages and leftover probes cannot prove the current publisher
+reaches the queue. Retries use fresh message ids to avoid broker duplicate detection. Probes are
+acknowledged without running the send pipeline and excluded from the run summary.
 
 `TransactionalIntegrationOptions.InternalQueueReadyTimeout` defaults to 60 seconds (also configurable as
-`InternalQueueReadyTimeout`). It must be positive and within the .NET timer range. A timeout fails the job
-with exit code 2 and leaves all source files untouched; host cancellation also leaves the source
-untouched while probing and follows the normal cancellation contract.
+`InternalQueueReadyTimeout`). It must be positive and within the .NET timer range. A timeout ends
+the run as `unavailable` (exit code 2 when run once) and leaves all source files untouched; host
+cancellation also leaves the source untouched while probing and follows the normal cancellation
+contract.
 
-Run **one active job instance per internal queue**. Use `concurrencyPolicy: Forbid` for a
-Kubernetes CronJob, and prevent other schedulers or manual jobs from overlapping it. Competing
-consumers can receive each other's probes and make a healthy job time out. This check proves
-startup routing, not durable storage for every publish: a queue disappearing after readiness is
-not covered. Configure broker persistence and publisher confirmations separately.
+Run **one active job instance per internal queue**: a CronJob with `concurrencyPolicy: Forbid`, or
+a Deployment with `replicas: 1` and `strategy: Recreate`, and no other schedulers or manual jobs
+overlapping it. Competing consumers can receive each other's probes and make a healthy job time
+out. This check proves routing at the start of each run, not durable storage for every publish: a
+queue disappearing after readiness is not covered. Configure broker persistence and publisher
+confirmations separately.
 
 Custom enqueuers are probed only when they implement `IInternalQueueProbe`. Otherwise the job logs a warning
 and bypasses readiness; the custom enqueuer must ensure a successful enqueue is a safe handoff.
@@ -135,8 +303,7 @@ its actual path.
 
 ## Extractors
 
-`AddExtractor` registers a file-driven extractor as a run-to-completion job. Each
-run sweeps the source once: every file goes through the extractor pipeline (deserialize →
+`AddExtractor` registers a file-driven extractor as a job. Each run sweeps the source once: every file goes through the extractor pipeline (deserialize →
 validate → enrichments → idempotency check → transform → CloudEvent serialize → publish →
 record idempotency → incident routing) in its own DI scope. Idempotency is optional: without
 `WithIdempotency` the check and record are skipped and every file is published. The file is completed (deleted by
@@ -149,14 +316,14 @@ Component code supplies the process steps (the existing `DeserializeStep`, `Vali
 ```csharp
 // Caller-owned: the component identity, logging, DaprClient, IIdempotencyServiceClient (only
 // with WithIdempotency), IBusinessIncidentServiceClient, the process steps, and the source port.
-services.AddIntropyFramework(o => { o.ComponentName = "orders-extractor"; o.ServiceNamespace = "example"; });
-services.AddSourcePort("orders-source", configuration, FileCompletion.Archive("archive")); // completion optional; default: delete
-services.AddScoped<OrderDeserializer>();
-services.AddScoped<OrderValidator>();
-services.AddScoped<OrderTransformer>();
+builder.Services.AddIntropyFramework(o => { o.ComponentName = "orders-extractor"; o.ServiceNamespace = "example"; });
+builder.Services.AddSourcePort("orders-source", builder.Configuration, FileCompletion.Archive("archive")); // completion optional; default: delete
+builder.Services.AddScoped<OrderDeserializer>();
+builder.Services.AddScoped<OrderValidator>();
+builder.Services.AddScoped<OrderTransformer>();
 
-services.AddExtractor<SourceOrder, Order, OrderContext>(
-    (builder, sp) => builder
+builder.Services.AddExtractor<SourceOrder, Order, OrderContext>(
+    (pipeline, sp) => pipeline
         .WithDeserializer(sp.GetRequiredService<OrderDeserializer>())
         .WithValidator(sp.GetRequiredService<OrderValidator>())
         .WithIdempotency((input, _) => input.SourceId, (input, _) => input.VersionDate)
@@ -167,9 +334,8 @@ services.AddExtractor<SourceOrder, Order, OrderContext>(
     // A fresh context per file; metadata already holds file_name.
     (metadata, isRetry) => new OrderContext(metadata, isRetry));
 
-await using var provider = services.BuildServiceProvider(
-    new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
-return await provider.GetRequiredService<JobRunner>().RunAsync(ct);
+using var host = builder.Build();
+return await host.RunComponentAsync();
 ```
 
 To classify the same payload into different event types, pass the optional `type` extractor to
@@ -182,8 +348,8 @@ scope and the steps may be scoped. `AddSourcePort` registers the port's file ada
 that the source port and its adapter are registered and builds the pipeline once, so a missing registration fails the run
 once, not once per file. The component's identity comes from `AddIntropyFramework` (or the
 `INTROPY_COMPONENT_NAME` environment variable), as for a Transactional Integration. The job name
-defaults to the component name; it and the sidecar timeouts are set through the optional
-`Action<JobOptions>`. One extractor is supported per service provider.
+defaults to the component name; it, the trigger binding and the sidecar timeouts are set through
+the optional `Action<JobOptions>`. One extractor is supported per service provider.
 
 To sweep several source ports, each through the pipeline for its data, register the extractor with
 sources and routes instead: `AddExtractor(sources => sources.Port("orders-in").Port("invoices-in"),
@@ -227,7 +393,7 @@ holding the file's read, its pipeline and its completion. It is tagged with the 
 its outcome, and marked as an error when the file is kept. Once the file is completed in its source
 it also gets an `Item.Settled` child span, the completion span every unit of work gets
 ([Observability: Completion span](https://github.com/integrio-intropy/intropy-framework/blob/main/docs/concepts/observability.md#completion-span)). Logs written while a file is processed
-carry `FileName` and `SourcePort` as a logging scope. Any `Failed` file makes the run exit 1; the kept file is retried on the next run. Host
+carry `FileName` and `SourcePort` as a logging scope. A `Failed` file is kept and retried on the next run; it does not fail the run. Host
 cancellation is checked before listing and before each file; in-flight work is always awaited.
 Delivery is at-least-once: a crash after publishing but before the idempotency record means the
 next run may publish the file again. Without idempotency, a crash after publishing but before

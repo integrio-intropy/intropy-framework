@@ -20,7 +20,7 @@ dotnet add package Intropy.Framework.Blocks
 # File adapters (SFTP, SMB, local, Azure Blob Storage — via Dapr bindings)
 dotnet add package Intropy.Framework.Adapters
 
-# Hosting (JobRunner, Dapr sidecar lifecycle — includes Blocks)
+# Hosting (runs components: jobs once or on triggers, Dapr sidecar lifecycle — includes Blocks)
 dotnet add package Intropy.Framework.Hosting
 
 # Event dispatcher (attribute-based CloudEvent routing to typed handlers)

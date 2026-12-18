@@ -11,6 +11,7 @@ using Intropy.Framework.Hosting.Messaging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Intropy.Framework.Hosting.TransactionalIntegration;
@@ -46,8 +47,8 @@ public static class TransactionalIntegrationServiceCollectionExtensions
     /// NOTE: You must register the component identity (<c>AddIntropyFramework</c>),
     /// <c>DaprClient</c>, an ISendPipeline of <typeparamref name="TCtx"/>, and the
     /// source port (<c>AddSourcePort</c>).
-    /// The lifecycle is hosted by <see cref="JobRunner"/>; resolve it and call
-    /// <c>RunAsync</c>.
+    /// The lifecycle runs as a job: run the host with
+    /// <see cref="ComponentHostExtensions.RunComponentAsync"/>.
     /// Only one Transactional Integration may be registered per service provider.
     /// </summary>
     /// <remarks>
@@ -328,55 +329,66 @@ public static class TransactionalIntegrationServiceCollectionExtensions
             return builder.Build();
         });
 
-        // The send side: the message processor, and the callback the sidecar pushes the queue to.
-        // Without routes, the caller-registered send pipeline handles every message. The routes'
-        // pipelines are built once here, so a missing registration fails at startup, not per message.
+        // The internal queue is probed through the enqueuer that publishes the items, so a replaced enqueuer
+        // (a test fake, another transport) that cannot be probed sweeps without the gate.
+        services.AddSingleton(sp => new InternalQueueReadinessGate(
+            sp.GetRequiredService<EnqueueStep<TCtx>>() as IInternalQueueProbe,
+            sp.GetRequiredService<TransactionalIntegrationOptions>().InternalQueueReadyTimeout,
+            sp.GetRequiredService<TransactionalIntegrationOptions>().InternalQueueProbeInterval,
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger<InternalQueueReadinessGate>()));
+
+        // The send side: the message processor, and the callback the sidecar pushes the queue to, for
+        // as long as the host runs. Without routes, the caller-registered send pipeline handles every
+        // message. The routes' pipelines are built once here, so a missing registration fails at
+        // startup, not per message.
         services.AddSingleton(sp =>
         {
             var componentName = sp.GetRequiredService<FrameworkOptions>().ComponentName;
             var scopes = sp.GetRequiredService<IServiceScopeFactory>();
             var table = routes ?? new MessageRouteTable([new RegisteredSendRoute<TCtx>(contextFactory)]);
             table.Verify(scopes, componentName);
-            return new SendSideRun(
+            return new SendSideService(
                 new RoutingMessageHandler(scopes, table, componentName,
                     DescribeUnroutedSend,
                     // The internal hop's Subscription has no rules: every message takes its default route.
                     defaultPathIsUnrouted: false),
                 sp.GetRequiredService<TransactionalIntegrationOptions>(),
                 componentName,
-                sp.GetRequiredService<ILoggerFactory>());
+                sp.GetRequiredService<InternalQueueReadinessGate>(),
+                sp.GetRequiredService<ILoggerFactory>(),
+                triggers: sp.GetService<JobTriggers>());
+        });
+        services.AddHostedService(sp => sp.GetRequiredService<SendSideService>());
+        services.AddSingleton<TriggersServedBySubscription>();
+        services.AddSingleton<IDrainBeforeExit>(sp => sp.GetRequiredService<SendSideService>());
+
+        // The host must wait for the send side to drain: grace period, interruption and callback teardown.
+        services.Configure<HostOptions>(host =>
+        {
+            var required = options.PostIdleGracePeriod + TimeSpan.FromSeconds(15);
+            if (host.ShutdownTimeout < required)
+                host.ShutdownTimeout = required;
         });
 
-        // The receive side, and the lifecycle hosting both.
-        services.AddSingleton(sp => new TransactionalIntegrationReceiver<TCtx>(sp,
+        // The receive side, and the job that runs it. Both belong to one run.
+        services.AddScoped(sp => new TransactionalIntegrationReceiver<TCtx>(sp,
             sp.GetRequiredService<FrameworkOptions>(), contextFactory, sp.GetRequiredService<ILoggerFactory>()));
-        // The internal queue is probed through the enqueuer that publishes the items, so a replaced enqueuer
-        // (a test fake, another transport) that cannot be probed sweeps without the gate.
-        services.AddSingleton(sp =>
+        services.AddScoped(sp =>
         {
-            // The receive pipeline is built once here for the same reason the send routes are: so a
-            // configuration it cannot be built from — a claim store with no threshold, say — fails
-            // alongside them, rather than once the sidecar is up and the queue has been probed. The
-            // sweep validates it again per port before listing an item, which is what keeps a bad
-            // configuration from touching one; this only moves the report earlier.
+            // The receive pipeline is built with the job, so a configuration it cannot be built
+            // from — a claim store with no threshold, say — fails when the job is first composed,
+            // before the sidecar is up and the queue has been probed. The sweep validates it again
+            // per port before listing an item, which is what keeps a bad configuration from
+            // touching one.
             _ = sp.GetRequiredService<IReceivePipeline<TCtx>>();
             return new TransactionalIntegrationJob<TCtx>(
                 sp.GetRequiredService<TransactionalIntegrationReceiver<TCtx>>(),
-                sp.GetRequiredService<SendSideRun>(),
                 sp.GetRequiredService<ILoggerFactory>(),
-                InternalQueueReadinessGateFor(sp.GetRequiredService<EnqueueStep<TCtx>>(),
-                    sp.GetRequiredService<TransactionalIntegrationOptions>(), sp.GetRequiredService<ILoggerFactory>()));
+                sp.GetRequiredService<InternalQueueReadinessGate>());
         });
 
         services.AddJob<TransactionalIntegrationJob<TCtx>>(configureJob);
 
         return services;
     }
-
-    private static InternalQueueReadinessGate? InternalQueueReadinessGateFor<TCtx>(EnqueueStep<TCtx> enqueuer,
-        TransactionalIntegrationOptions options, ILoggerFactory loggerFactory) where TCtx : Context =>
-        enqueuer is IInternalQueueProbe probe
-            ? new InternalQueueReadinessGate(probe, options.InternalQueueReadyTimeout, options.InternalQueueProbeInterval,
-                loggerFactory.CreateLogger<InternalQueueReadinessGate>())
-            : null;
 }
