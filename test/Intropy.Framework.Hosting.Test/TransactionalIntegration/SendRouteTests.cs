@@ -92,7 +92,10 @@ public class SendRouteTests
     public static TheoryData<StepResult<byte[]>, string, string?> ResultsAndOutcomes => new()
     {
         { new StepResult<byte[]>.Success([]), nameof(MessageOutcome.Processed), null },
-        { new StepResult<byte[]>.Cancelled(), nameof(MessageOutcome.Skipped), null },
+        // Only the idempotency check's cancellation is a duplicate; any other step's is its own.
+        { new StepResult<byte[]>.Duplicate(), nameof(MessageOutcome.Duplicate), null },
+        { new StepResult<byte[]>.Cancelled(), nameof(MessageOutcome.Cancelled), null },
+        { new StepResult<byte[]>.Cancelled("test order"), nameof(MessageOutcome.Cancelled), null },
         { new StepResult<byte[]>.TechnicalFailure(new TechnicalFailure("send failed")), nameof(MessageOutcome.Failed), "technical_failure" },
         // A retriable business failure — the default, and what an unreachable destination produces
         // — is left for redelivery: its incident has been routed, but the payload is intact and a
@@ -117,6 +120,17 @@ public class SendRouteTests
 
         Assert.Equal(Enum.Parse<MessageOutcome>(outcome), handled.Outcome.Outcome);
         Assert.Equal(errorType, handled.Outcome.ErrorType);
+    }
+
+    [Fact]
+    public async Task HandleAsync_CarriesTheReasonAStepCancelledTheMessageFor()
+    {
+        PipelineReturns(new StepResult<byte[]>.Cancelled("test order"));
+
+        var handled = await Processor().HandleAsync(Message(), null, CancellationToken.None, CancellationToken.None);
+
+        Assert.Equal(MessageOutcome.Cancelled, handled.Outcome.Outcome);
+        Assert.Equal("test order", handled.Outcome.CancelReason);
     }
 
     [Fact]

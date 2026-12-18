@@ -55,6 +55,10 @@ public abstract class SweptItem
     /// instead of handling it, so its completion span says <c>rejected</c>.</summary>
     internal bool IncidentRouted { get; set; }
 
+    /// <summary>Set by the component's handler when a pipeline step cancelled the item and said
+    /// why, so the item's spans carry the reason.</summary>
+    internal string? CancelReason { get; set; }
+
     /// <summary>Reads the item's content.</summary>
     /// <param name="ct">A cancellation token forwarded to the source.</param>
     public abstract Task<byte[]> ReadAsync(CancellationToken ct = default);

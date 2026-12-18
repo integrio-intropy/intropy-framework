@@ -249,7 +249,7 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
         (StepResult<TItem> Result, TCtx Context, CancellationToken CancellationToken) entry, CancellationToken ct) =>
         BatchPipeline.Resume(entry.Result, entry.Context, ct)
             .AddStep(_validator)
-            .AddOptionalStep(_idempotencyChecker)
+            .AddIdempotencyCheck(_idempotencyChecker)
             .AddStep(_transformer)
             .AddStep(_serializer)
             .AddStep(_envelopeStamp);
@@ -288,7 +288,8 @@ public class DebatchingExtractor<TBatch, TItem, TOutput, TCtx> where TCtx : Cont
             StepResult<TFrom>.RoutedIncident routed => new StepResult<TTo>.RoutedIncident(value(routed.Value),
                 routed.Description),
             StepResult<TFrom>.Success success => new StepResult<TTo>.Success(value(success.Value)),
-            StepResult<TFrom>.Cancelled => new StepResult<TTo>.Cancelled(),
+            StepResult<TFrom>.Duplicate duplicate => new StepResult<TTo>.Duplicate(duplicate.Reason),
+            StepResult<TFrom>.Cancelled cancelled => new StepResult<TTo>.Cancelled(cancelled.Reason),
             StepResult<TFrom>.BusinessFailure failure => new StepResult<TTo>.BusinessFailure(failure.Value,
                 failure.Retriable),
             StepResult<TFrom>.TechnicalFailure failure => new StepResult<TTo>.TechnicalFailure(failure.Value),

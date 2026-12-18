@@ -31,8 +31,9 @@ internal static class MessagingAttributes
     /// <summary>The loader route that handled the message.</summary>
     internal const string LoaderRoute = "intropy.loader.route";
 
-    /// <summary>How the message ended: <c>processed</c>, <c>skipped</c>, <c>failed</c>,
-    /// <c>interrupted</c>, <c>unrouted</c> or <c>rejected</c>.</summary>
+    /// <summary>How the message ended: <c>completed</c>, <c>rejected</c>, <c>duplicate</c>,
+    /// <c>cancelled</c>, <c>unrouted</c>, <c>failed</c>, <c>interrupted</c> or <c>probe</c>
+    /// (<see cref="Common.OutcomeNames"/>).</summary>
     internal const string MessageOutcome = "intropy.message.outcome";
 
     /// <summary>The <c>retrycount</c> CloudEvent extension of a redelivered message. The messaging

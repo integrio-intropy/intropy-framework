@@ -166,7 +166,7 @@ public class BulkLoader<TInput, TOutput, TCtx> where TCtx : Context
         (StepResult<TInput> Result, TCtx Context, CancellationToken CancellationToken) entry, CancellationToken ct) =>
         BatchPipeline.Resume(entry.Result, entry.Context, ct)
             .AddStep(_validator)
-            .AddOptionalStep(_idempotencyChecker)
+            .AddIdempotencyCheck(_idempotencyChecker)
             .AddStep(_transformer);
 
     private async Task<(StepResult<TOutput> Result, TCtx Context)> FinishAsync(

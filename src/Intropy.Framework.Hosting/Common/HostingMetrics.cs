@@ -125,7 +125,8 @@ internal static class HostingMetrics
     /// <param name="pubSubName">The pub/sub component the message was delivered from.</param>
     /// <param name="topic">The topic the message was delivered from.</param>
     /// <param name="outcome">As <see cref="OutcomeName(PipelineOutcome)"/> names it:
-    /// <c>completed</c>, <c>rejected</c> (a business incident was routed for it), <c>duplicate</c>,
+    /// <c>completed</c>, <c>rejected</c> (a business incident was routed for it), <c>duplicate</c>
+    /// (the idempotency check stopped it), <c>cancelled</c> (another step stopped it on purpose),
     /// <c>unrouted</c> (no route handles it: a loader's event type, or a Transactional
     /// Integration's file), <c>failed</c>, <c>interrupted</c> (by the host stopping, or delivered
     /// after stopping began: left for redelivery, but not a failure) or <c>probe</c>.</param>
@@ -203,7 +204,8 @@ internal static class HostingMetrics
     {
         MessageOutcome.Processed when outcome.Rejected => OutcomeNames.Rejected,
         MessageOutcome.Processed => OutcomeNames.Completed,
-        MessageOutcome.Skipped => OutcomeNames.Duplicate,
+        MessageOutcome.Duplicate => OutcomeNames.Duplicate,
+        MessageOutcome.Cancelled => OutcomeNames.Cancelled,
         MessageOutcome.Interrupted => OutcomeNames.Interrupted,
         MessageOutcome.Unrouted => OutcomeNames.Unrouted,
         MessageOutcome.Probe => OutcomeNames.Probe,
@@ -219,6 +221,7 @@ internal static class HostingMetrics
         SweepOutcome.Consumed when incidentRouted => OutcomeNames.Rejected,
         SweepOutcome.Consumed => OutcomeNames.Completed,
         SweepOutcome.Duplicate => OutcomeNames.Duplicate,
+        SweepOutcome.Cancelled => OutcomeNames.Cancelled,
         SweepOutcome.Aborted => OutcomeNames.Interrupted,
         _ => OutcomeNames.Failed
     };

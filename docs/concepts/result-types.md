@@ -23,7 +23,8 @@ The top-level result type that flows through the pipeline:
 public abstract record StepResult<T>
 {
     public sealed record Success(T Value) : StepResult<T>;
-    public sealed record Cancelled : StepResult<T>;
+    public record Cancelled(string? Reason = null) : StepResult<T>;
+    public sealed record Duplicate(string? Reason = null) : Cancelled(Reason);
     public sealed record BusinessFailure(BusinessIncident Value, bool Retriable = true) : StepResult<T>;
     public sealed record TechnicalFailure(Failures.TechnicalFailure Value) : StepResult<T>;
 }
@@ -32,7 +33,8 @@ public abstract record StepResult<T>
 | Variant | Meaning | Pipeline behavior |
 |---------|---------|-------------------|
 | `Success` | Step completed with a value | Next step executes |
-| `Cancelled` | Already processed (idempotency) | Remaining steps are skipped |
+| `Cancelled` | A step stopped the item on purpose, without a failure; `Reason` says why | Remaining steps are skipped |
+| `Duplicate` | A `Cancelled` from the idempotency check: already processed | Remaining steps are skipped |
 | `BusinessFailure` | Domain-level problem (bad data, an unreachable destination) | Remaining steps are skipped |
 | `TechnicalFailure` | Infrastructure problem (network, database, timeout) | Remaining steps are skipped |
 
@@ -71,7 +73,7 @@ The return type for `BusinessStep<TIn, TOut, TCtx>`. It has three variants — n
 public abstract record BusinessStepResult<T>
 {
     public sealed record Success(T Value) : BusinessStepResult<T>;
-    public sealed record Cancelled : BusinessStepResult<T>;
+    public sealed record Cancelled(string? Reason = null) : BusinessStepResult<T>;
     public sealed record Failure(BusinessIncident Value, bool Retriable = true) : BusinessStepResult<T>;
 }
 ```
@@ -86,7 +88,7 @@ The return type for `TechnicalStep<TIn, TOut, TCtx>`. It has three variants — 
 public abstract record TechnicalStepResult<T>
 {
     public sealed record Success(T Value) : TechnicalStepResult<T>;
-    public sealed record Cancelled : TechnicalStepResult<T>;
+    public sealed record Cancelled(string? Reason = null) : TechnicalStepResult<T>;
     public sealed record Failure(TechnicalFailure Value) : TechnicalStepResult<T>;
 }
 ```
@@ -148,7 +150,8 @@ var (result, context) = await pipeline;
 var message = result switch
 {
     StepResult<string>.Success s => $"Processed: {s.Value}",
-    StepResult<string>.Cancelled => "Already processed (idempotent)",
+    StepResult<string>.Duplicate => "Already processed (idempotent)",
+    StepResult<string>.Cancelled c => $"Stopped by a step: {c.Reason}",
     StepResult<string>.BusinessFailure bf => $"Business issue: {bf.Value.Description}",
     StepResult<string>.TechnicalFailure tf => $"Technical error: {tf.Value.Description}",
     _ => throw new InvalidOperationException("Unknown result type")
@@ -159,7 +162,8 @@ var message = result switch
 
 - Return `BusinessStepResult<T>.Failure` for problems the business should know about (invalid orders, missing required fields, data format violations).
 - Return `TechnicalStepResult<T>.Failure` for problems the infrastructure team should know about (API timeouts, connection failures, serialization errors in infrastructure code).
-- Return `Cancelled` when idempotency checks detect a duplicate. The pipeline will skip all remaining steps.
+- Return `Cancelled` to stop an item on purpose when nothing is wrong with it (a test order, a record another system owns). Give a reason: `new BusinessStepResult<T>.Cancelled("test order")`. The pipeline skips all remaining steps, the host completes the item as `cancelled`, and the reason is recorded on its spans ([Observability](observability.md#completion-span)).
+- The idempotency check's own `Cancelled` ends the pipeline as `Duplicate`, in every block. In a pipeline you compose yourself, add the check with `AddIdempotencyCheck(...)` to get the same.
 - You can let exceptions propagate — the step wrapper will catch them and convert them to the appropriate failure type based on the step class.
 
 ## Related

@@ -218,7 +218,7 @@ public sealed class DebatchingExtractorTests : IDisposable
         var run = await pipeline.Execute(File("a\nb\nc"), FileContext());
 
         Assert.IsType<StepResult<IReadOnlyList<CloudEvent>>.Success>(run.Result);
-        Assert.IsType<StepResult<CloudEvent>.Cancelled>(run.Items[1].Result);
+        Assert.IsType<StepResult<CloudEvent>.Duplicate>(run.Items[1].Result);
         Assert.Equal(["a", "c"], _sender.Published.Select(e => (string)e.Data!));
     }
 

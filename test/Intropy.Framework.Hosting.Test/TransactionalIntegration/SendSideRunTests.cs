@@ -137,7 +137,7 @@ public class SendSideRunTests
     {
         PipelineReturns(id => id switch
         {
-            "duplicate" => new StepResult<byte[]>.Cancelled(),
+            "duplicate" => new StepResult<byte[]>.Duplicate(),
             "failing" => new StepResult<byte[]>.TechnicalFailure(new TechnicalFailure("send failed")),
             _ => new StepResult<byte[]>.Success([])
         });

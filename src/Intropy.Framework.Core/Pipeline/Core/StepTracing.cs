@@ -9,6 +9,10 @@ namespace Intropy.Framework.Core.Pipeline.Core;
 /// </summary>
 public static class StepTracing
 {
+    /// <summary>The span attribute that says why a step cancelled its item, when the step gave a
+    /// reason.</summary>
+    internal const string CancelReasonTag = "step.cancel_reason";
+
     /// <summary>
     /// Tags <paramref name="activity"/> with <paramref name="result"/>: its type, and the failure's
     /// description for a business or technical failure. Only a technical failure is an error.
@@ -35,6 +39,10 @@ public static class StepTracing
         else if (result is StepResult<T>.TechnicalFailure tf)
         {
             activity.SetTag("step.technical_failure_message", tf.Value.Description);
+        }
+        else if (result is StepResult<T>.Cancelled { Reason: { } reason })
+        {
+            activity.SetTag(CancelReasonTag, reason);
         }
     }
 }

@@ -105,8 +105,8 @@ bound the Job with `activeDeadlineSeconds`.
 ### Counting skipped items
 
 The framework cannot infer duplicate detection — component code must count `StepResult<T>.Cancelled`
-outcomes itself and report them in `RunSummary.Skipped`. Skipped items (e.g. duplicates
-detected by idempotency) never affect the exit code, but keep the summary log line and trace
+outcomes itself and report them in `RunSummary.Skipped`. Skipped items (duplicates
+detected by idempotency, and items a step cancelled on purpose) never affect the exit code, but keep the summary log line and trace
 tags honest.
 
 ## Transactional Integration internal queue readiness
@@ -215,9 +215,10 @@ services.AddSingleton<IBusinessIncidentServiceClient>(new FakeBusinessIncidentSe
 | Pipeline result | Source file | Counted as |
 |----------------|-------------|---------|
 | `Success` (published, or incident routed) | Completed | `Processed` |
-| `Cancelled` (idempotent duplicate; only with `WithIdempotency`) | Completed | `Skipped` |
+| `Duplicate` (the idempotency check's `Cancelled`; only with `WithIdempotency`) | Completed | `Skipped` |
+| `Cancelled` (another step stopped the file on purpose) | Completed | `Skipped` |
 | `TechnicalFailure`, `BusinessFailure`, empty content, exception | Kept | `Failed` |
-| Completion fails after success or duplicate | Kept | `Failed` |
+| Completion fails after success, duplicate or cancellation | Kept | `Failed` |
 | `Aborted` with a host cancellation | Kept | Not counted; the sweep stops |
 | `Aborted` without a host cancellation | Kept | `Failed` |
 | Listing fails or composition is invalid | — | The job fails |
@@ -238,7 +239,7 @@ the file is completed has the same effect, and so does a source that delivers th
 `FileSweep` processes every file in a keyed source exactly once per run, independent of the
 component that uses it: it lists the source, hands each file to a handler inside its own DI
 scope, and completes the file — `FileCompletion.Delete` or `FileCompletion.Archive(basePath)` —
-only after the handler reports it `Consumed` or a `Duplicate`. A `Failed` or throwing file stays
+only after the handler reports it `Consumed`, a `Duplicate` or `Cancelled`. A `Failed` or throwing file stays
 for the next run and is counted; delivery is at-least-once. The sweep is in the
 `Intropy.Framework.Hosting.FileSweeps` namespace and its outcome (`SweepOutcome`) in
 `Intropy.Framework.Hosting.Sweeps`; the adapters behind the ports (SFTP, SMB, local, Azure
@@ -256,7 +257,7 @@ var summary = await sweep.SweepAsync(async (file, ct) =>
 }, cancellationToken);
 ```
 
-`SweepAsync` returns a `RunSummary`: consumed files as `Processed`, duplicates as `Skipped`,
+`SweepAsync` returns a `RunSummary`: consumed files as `Processed`, duplicates and cancelled files as `Skipped`,
 and files left in place as `Failed`.
 
 ### Sources of other kinds
@@ -287,7 +288,7 @@ optionally, validating the port. It derives from `SourcePort` and creates a
   the port, the item and its outcome, and an error when the item stays), its logging scope, and an
   `intropy.sweep.items` count by outcome;
 - a failed or throwing item, and one cancelled without a host cancellation, fails alone and stays
-  in the source; an item is completed only after `Consumed` or `Duplicate`, completion is always
+  in the source; an item is completed only after `Consumed`, `Duplicate` or `Cancelled`, completion is always
   awaited, and a completion that throws keeps the item;
 - a listing failure is never an empty successful sweep: it propagates once the items already
   started are recorded.
@@ -384,7 +385,7 @@ deleted or archived only after success:
 |---|---|---|
 | Read | Everything, every run | After `committed`, or exactly `(committed, pending]` after a crash |
 | Before a page's items | Nothing | `pending` = the page's cursor, saved |
-| After its last item is `Consumed`/`Duplicate` | Nothing to commit | `committed = pending`, `pending` cleared |
+| After its last item is `Consumed`/`Duplicate`/`Cancelled` | Nothing to commit | `committed = pending`, `pending` cleared |
 | After a `Failed` item | The next run exports again | The read stops; `pending` stays and the next run reads the same range |
 | Idempotency key | The item's id, if it has one | `{port}:{id}`, or `{port}:{committed}:{pending}` plus `#{position}` in a page of several items |
 
@@ -421,7 +422,7 @@ like any swept item, and an item's span carries `intropy.cursor.from`, `intropy.
 overwrites, so a name it already holds is archived as `order_20261026T101500123Z.xml`. For anything else,
 derive from `FileCompletion`. The completion receives the source adapter, the file (its content
 is read once and kept, and `file.Services` is the file's scope), and whether the file was
-`Consumed` or a `Duplicate`:
+`Consumed`, a `Duplicate` or `Cancelled`:
 
 ```csharp
 public sealed class ArchiveToOtherStore(string key) : FileCompletion
@@ -515,12 +516,13 @@ when you compose the web host yourself.
 |---|---|---|
 | Published | `202`, `{ requestId, eventId }` | No |
 | Duplicate (idempotency check) | `200`, `{ requestId, duplicate: true }` | Safe; nothing is published again |
+| Cancelled (a step stopped the item on purpose) | `200`, `{ requestId, cancelled: true, reason }` | No; it is stopped again |
 | Rejected (business incident routed) | `422` problem details | No — it fails again |
 | Too large (`MaxRequestBodyBytes`) | `413` problem details | No |
 | Unavailable (not ready, sidecar, pub/sub or platform service down) | `503` + `Retry-After` | Yes |
 | Failed (a technical failure a resend cannot cure) | `500` problem details | No — fix the gateway |
 
-Published, Duplicate, Rejected and Too large answer the request for good, so its span gets an
+Published, Duplicate, Cancelled, Rejected and Too large answer the request for good, so its span gets an
 `Item.Settled` child span (`intropy.item.kind = request`). Unavailable and Failed don't: the request
 is not completed.
 
@@ -560,7 +562,7 @@ the process serves requests.
 
 Requests are counted by `intropy.gateway.requests` and timed by `intropy.gateway.duration`, tagged
 with the component, the endpoint's port and `intropy.gateway.outcome`: `completed`, `duplicate`,
-`rejected`, `too_large`, `unavailable` or `failed`, the completion span's words for a request
+`cancelled`, `rejected`, `too_large`, `unavailable` or `failed`, the completion span's words for a request
 answered for good ([Observability: Metrics](https://github.com/integrio-intropy/intropy-framework/blob/main/docs/concepts/observability.md#metrics)).
 
 ## License

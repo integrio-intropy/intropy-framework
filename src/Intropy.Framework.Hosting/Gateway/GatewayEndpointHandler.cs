@@ -82,8 +82,11 @@ internal sealed class GatewayEndpointHandler
             activity?.SetStatus(ActivityStatusCode.Error, unavailable.Description);
         else if (outcome is GatewayOutcome.Failed failed)
             activity?.SetStatus(ActivityStatusCode.Error, failed.Description);
+        var cancelReason = (outcome as GatewayOutcome.Cancelled)?.Reason;
+        if (cancelReason is not null)
+            activity?.SetTag(ItemSettlement.CancelReasonAttribute, cancelReason);
         if (SettledOutcome(outcome) is { } settled)
-            ItemSettlement.Record(activity, ItemSettlement.Kinds.Request, settled);
+            ItemSettlement.Record(activity, ItemSettlement.Kinds.Request, settled, cancelReason: cancelReason);
         HostingMetrics.RecordGatewayRequest(ComponentName, Port, OutcomeName(outcome),
             Stopwatch.GetElapsedTime(start));
 
@@ -91,7 +94,7 @@ internal sealed class GatewayEndpointHandler
     }
 
     /// <summary>How a request was completed, for its completion span; null when it was not. A
-    /// final answer completes it: published, a duplicate, or refused for good (a rejection, or a
+    /// final answer completes it: published, a duplicate, cancelled by a step, or refused for good (a rejection, or a
     /// body over the limit, which a resend would not change). One the caller should resend
     /// (<see cref="GatewayOutcome.Unavailable"/>) is not completed, nor is a request that failed
     /// with an error (<see cref="GatewayOutcome.Failed"/>).</summary>
@@ -99,6 +102,7 @@ internal sealed class GatewayEndpointHandler
     {
         GatewayOutcome.Published => OutcomeNames.Completed,
         GatewayOutcome.Duplicate => OutcomeNames.Duplicate,
+        GatewayOutcome.Cancelled => OutcomeNames.Cancelled,
         GatewayOutcome.Rejected or GatewayOutcome.TooLarge => OutcomeNames.Rejected,
         _ => null
     };
@@ -149,9 +153,13 @@ internal sealed class GatewayEndpointHandler
             case StepResult<CloudEvent>.Success success:
                 _logger.LogInformation("Published request {RequestId} as event {EventId}", requestId, success.Value.Id);
                 return new GatewayOutcome.Published(requestId, success.Value.Id ?? "");
-            case StepResult<CloudEvent>.Cancelled:
+            case StepResult<CloudEvent>.Duplicate:
                 _logger.LogInformation("Request {RequestId} is a duplicate (idempotency check)", requestId);
                 return new GatewayOutcome.Duplicate(requestId);
+            case StepResult<CloudEvent>.Cancelled cancelled:
+                _logger.LogInformation("Request {RequestId} was cancelled by a pipeline step ({CancelReason})",
+                    requestId, cancelled.Reason ?? "no reason given");
+                return new GatewayOutcome.Cancelled(requestId, cancelled.Reason);
             case StepResult<CloudEvent>.BusinessFailure failure:
                 return new GatewayOutcome.Rejected(requestId, failure.Value.Description);
             case StepResult<CloudEvent>.TechnicalFailure failure when GatewayFailures.IsTransient(failure.Value):
@@ -220,6 +228,7 @@ internal sealed class GatewayEndpointHandler
     {
         GatewayOutcome.Published => OutcomeNames.Completed,
         GatewayOutcome.Duplicate => OutcomeNames.Duplicate,
+        GatewayOutcome.Cancelled => OutcomeNames.Cancelled,
         GatewayOutcome.Rejected => OutcomeNames.Rejected,
         GatewayOutcome.TooLarge => OutcomeNames.TooLarge,
         GatewayOutcome.Unavailable => OutcomeNames.Unavailable,

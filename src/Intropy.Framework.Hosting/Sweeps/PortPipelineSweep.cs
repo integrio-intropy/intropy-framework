@@ -12,7 +12,7 @@ namespace Intropy.Framework.Hosting.Sweeps;
 /// <summary>
 /// One sweep of one of a run-to-completion component's source ports with a pipeline per item:
 /// the port's <see cref="ISourceSweep"/> lists and completes the items, and this runs each item
-/// through the component's pipeline. A handled item and an idempotent duplicate are completed; a
+/// through the component's pipeline. A handled item, an idempotent duplicate and an item a step cancelled are completed; a
 /// failed item stays for the next run. It is a part of a run, not the job itself:
 /// <see cref="SourcesSweep"/> runs one per port, and the component's <see cref="IJob"/> runs that.
 /// </summary>
@@ -23,8 +23,8 @@ namespace Intropy.Framework.Hosting.Sweeps;
 /// per item), a fresh context per item with the source's own metadata
 /// (<see cref="SweptItem.Metadata"/>), <see cref="SourceContextKeys.SourcePort"/> and
 /// <see cref="SourceContextKeys.ReceivedAt"/> set, the pipeline resolved in the item's own scope,
-/// and the mapping of pipeline results to sweep outcomes — <see cref="StepResult{T}.Cancelled"/>
-/// is a duplicate, <see cref="StepResult{T}.Aborted"/> an interruption that never completes the
+/// and the mapping of pipeline results to sweep outcomes — <see cref="StepResult{T}.Duplicate"/>
+/// is a duplicate, any other <see cref="StepResult{T}.Cancelled"/> an item a step stopped on purpose, <see cref="StepResult{T}.Aborted"/> an interruption that never completes the
 /// item. A component supplies how one item is read and executed.
 /// </para>
 /// <para>
@@ -71,7 +71,7 @@ internal abstract class PortPipelineSweep<TPipeline, TResult, TCtx>(
     }
 
     /// <inheritdoc />
-    /// <returns>Handled items as <c>Processed</c>, duplicates as <c>Skipped</c>, and items left
+    /// <returns>Handled items as <c>Processed</c>, duplicates and cancelled items as <c>Skipped</c>, and items left
     /// in the source as <c>Failed</c>. A cancelled sweep returns the counts recorded so far.</returns>
     /// <exception cref="InvalidOperationException">Listing failures propagate; a listing failure
     /// is never reported as an empty successful sweep.</exception>
@@ -108,9 +108,15 @@ internal abstract class PortPipelineSweep<TPipeline, TResult, TCtx>(
                     item.Id, businessFailure.Value.Description);
                 item.IncidentRouted = true;
                 return SweepOutcome.Consumed;
-            case StepResult<TResult>.Cancelled:
+            case StepResult<TResult>.Duplicate:
                 _logger.LogInformation("Skipping {SourceItem} as a duplicate (idempotency check)", item.Id);
                 return SweepOutcome.Duplicate;
+            case StepResult<TResult>.Cancelled cancelled:
+                _logger.LogInformation(
+                    "Source item {SourceItem} was cancelled by a pipeline step ({CancelReason}); the item is completed",
+                    item.Id, cancelled.Reason ?? "no reason given");
+                item.CancelReason = cancelled.Reason;
+                return SweepOutcome.Cancelled;
             case StepResult<TResult>.Aborted:
                 return SweepOutcome.Aborted;
             case StepResult<TResult>.TechnicalFailure failure:

@@ -107,6 +107,10 @@ public abstract class BusinessStep<TIn, TOut, TCtx>
             activity.SetTag("step.business_failure_message", bf.Value.Description);
             activity.SetTag("step.business_failure_retriable", bf.Retriable);
         }
+        else if (result is BusinessStepResult<TOut>.Cancelled { Reason: { } reason })
+        {
+            activity.SetTag(Core.StepTracing.CancelReasonTag, reason);
+        }
     }
 
     /// <summary>

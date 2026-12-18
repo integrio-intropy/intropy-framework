@@ -83,6 +83,8 @@ internal static class MessageActivity
         activity.SetTag(MessagingAttributes.MessageOutcome, HostingMetrics.OutcomeName(outcome));
         if (route is not null)
             activity.SetTag(MessagingAttributes.LoaderRoute, route);
+        if (outcome.CancelReason is not null)
+            activity.SetTag(ItemSettlement.CancelReasonAttribute, outcome.CancelReason);
         if (outcome.Exception is not null)
             activity.AddException(outcome.Exception);
         if (errorType is not null)
@@ -93,8 +95,8 @@ internal static class MessageActivity
     }
 
     /// <summary>Writes the message's completion span (<see cref="ItemSettlement"/>) under its
-    /// consumer span, when it was acknowledged as completed: processed, a duplicate, or unrouted and
-    /// dropped. A probe is the framework's own and gets none.</summary>
+    /// consumer span, when it was acknowledged as completed: processed, a duplicate, cancelled by
+    /// a step, or unrouted and dropped. A probe is the framework's own and gets none.</summary>
     /// <param name="activity">The message's consumer span.</param>
     /// <param name="message">The message.</param>
     /// <param name="outcome">How it ended.</param>
@@ -105,11 +107,13 @@ internal static class MessageActivity
             return;
 
         // The completion span names the outcome as the message's own span and metric do.
-        if (outcome.Outcome is not (MessageOutcome.Processed or MessageOutcome.Skipped or MessageOutcome.Unrouted))
+        if (outcome.Outcome is not (MessageOutcome.Processed or MessageOutcome.Duplicate
+            or MessageOutcome.Cancelled or MessageOutcome.Unrouted))
             return;
 
         var attempt = TryGetRetryCount(message.Extensions, out var retryCount) ? retryCount + 1 : 1;
-        ItemSettlement.Record(activity, ItemSettlement.Kinds.Message, HostingMetrics.OutcomeName(outcome), attempt);
+        ItemSettlement.Record(activity, ItemSettlement.Kinds.Message, HostingMetrics.OutcomeName(outcome), attempt,
+            outcome.CancelReason);
     }
 
     /// <summary>Parses a W3C trace context, as propagated in a CloudEvent's extensions or a call's

@@ -15,11 +15,13 @@ namespace Intropy.Framework.Blocks.Extractor;
 ///   technical failure, or a business failure that is to be tried again.</description></item>
 ///   <item><term>Every item done, some raised incidents</term><description>A routed incident, so the
 ///   file is completed and counted as one that raised incidents.</description></item>
-///   <item><term>Every item a duplicate</term><description>Cancelled: a duplicate.</description></item>
+///   <item><term>Every item a duplicate</term><description>A duplicate.</description></item>
+///   <item><term>Every item cancelled, some by a step of its own</term><description>Cancelled, with
+///   the steps' reason when they all gave the same one.</description></item>
 ///   <item><term>Otherwise, including no items</term><description>Success, with the events
 ///   published.</description></item>
 /// </list>
-/// An item is done when it was published, was a duplicate, or raised an incident that is not to be
+/// An item is done when it was published, was a duplicate, was cancelled by a step, or raised an incident that is not to be
 /// tried again.
 /// </remarks>
 internal static class DebatchOutcome
@@ -46,8 +48,19 @@ internal static class DebatchOutcome
             return new StepResult<IReadOnlyList<CloudEvent>>.RoutedIncident(published,
                 $"{incidents} of {items.Count} items raised business incidents");
 
+        if (items.Count > 0 && items.All(r => r is StepResult<CloudEvent>.Duplicate))
+            return new StepResult<IReadOnlyList<CloudEvent>>.Duplicate();
+
         if (items.Count > 0 && items.All(r => r is StepResult<CloudEvent>.Cancelled))
-            return new StepResult<IReadOnlyList<CloudEvent>>.Cancelled();
+        {
+            // Duplicates among them say nothing about why the others were stopped.
+            var reasons = items.OfType<StepResult<CloudEvent>.Cancelled>()
+                .Where(r => r is not StepResult<CloudEvent>.Duplicate)
+                .Select(r => r.Reason)
+                .Distinct()
+                .ToList();
+            return new StepResult<IReadOnlyList<CloudEvent>>.Cancelled(reasons.Count == 1 ? reasons[0] : null);
+        }
 
         return new StepResult<IReadOnlyList<CloudEvent>>.Success(published);
     }

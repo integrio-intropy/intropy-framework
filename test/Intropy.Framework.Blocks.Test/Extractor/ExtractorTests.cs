@@ -100,7 +100,7 @@ public class ExtractorTests
         await _idempotencyServiceClient.DidNotReceiveWithAnyArgs().CommitAsync(Arg.Any<MessageInfo>());
         await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
-        Assert.IsType<StepResult<CloudEvent>.Cancelled>(result);
+        Assert.IsType<StepResult<CloudEvent>.Duplicate>(result);
     }
 
     [Fact]

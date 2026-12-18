@@ -84,7 +84,7 @@ public class LoaderTests
         await _idempotencyServiceClient.DidNotReceiveWithAnyArgs().CommitAsync(Arg.Any<MessageInfo>());
         await _businessIncidentServiceClient.DidNotReceiveWithAnyArgs().Trigger(Arg.Any<Uri>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<BusinessIncidentData>(), Arg.Any<string?>());
-        Assert.IsType<StepResult<byte[]>.Cancelled>(result);
+        Assert.IsType<StepResult<byte[]>.Duplicate>(result);
     }
 
     [Fact]

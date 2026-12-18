@@ -5,8 +5,8 @@ namespace Intropy.Framework.Hosting.Common;
 /// <c>intropy.item.outcome</c> (<see cref="ItemSettlement"/>), and the outcome tags and metric
 /// attributes of messages (<c>intropy.message.outcome</c>), swept items
 /// (<c>intropy.sweep.outcome</c>) and gateway requests (<c>intropy.gateway.outcome</c>). A completed
-/// unit is <see cref="Completed"/>, <see cref="Duplicate"/>, <see cref="Rejected"/> or
-/// <see cref="Unrouted"/> everywhere; the other words name units that are not completed, or
+/// unit is <see cref="Completed"/>, <see cref="Duplicate"/>, <see cref="Cancelled"/>,
+/// <see cref="Rejected"/> or <see cref="Unrouted"/> everywhere; the other words name units that are not completed, or
 /// outcomes only one kind of unit has.
 /// </summary>
 internal static class OutcomeNames
@@ -14,8 +14,13 @@ internal static class OutcomeNames
     /// <summary>Handled: published, loaded or sent.</summary>
     internal const string Completed = "completed";
 
-    /// <summary>An idempotent duplicate of a unit already handled.</summary>
+    /// <summary>An idempotent duplicate of a unit already handled: stopped by the idempotency
+    /// check, and by nothing else.</summary>
     internal const string Duplicate = "duplicate";
+
+    /// <summary>Stopped by a pipeline step on purpose, without a business incident, and completed.
+    /// The step's reason, when it gave one, is on <see cref="ItemSettlement.CancelReasonAttribute"/>.</summary>
+    internal const string Cancelled = "cancelled";
 
     /// <summary>Rejected on business grounds and completed: a business incident was routed for it,
     /// or a gateway refused it for good.</summary>

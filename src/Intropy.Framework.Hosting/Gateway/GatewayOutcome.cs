@@ -18,6 +18,12 @@ public abstract record GatewayOutcome(string RequestId)
     /// <param name="RequestId">The request's identity.</param>
     public sealed record Duplicate(string RequestId) : GatewayOutcome(RequestId);
 
+    /// <summary>A step stopped the item on purpose, without a business incident. Nothing was
+    /// published; resending it unchanged is stopped again.</summary>
+    /// <param name="RequestId">The request's identity.</param>
+    /// <param name="Reason">Why the item was stopped, when the step said.</param>
+    public sealed record Cancelled(string RequestId, string? Reason) : GatewayOutcome(RequestId);
+
     /// <summary>The item failed a business rule and was routed to the Business Incident Service.
     /// Resending it unchanged fails again.</summary>
     /// <param name="RequestId">The request's identity.</param>

@@ -40,7 +40,7 @@ public class BulkMessageConsumerTests
         {
             0 => MessageOutcome.Processed,
             1 => MessageOutcome.Failed,
-            _ => MessageOutcome.Skipped
+            _ => MessageOutcome.Duplicate
         }));
 
         var response = await consumer.HandleAsync(Batch("a", "b", "c"), CancellationToken.None);
@@ -268,7 +268,7 @@ public class BulkMessageConsumerTests
         {
             0 => MessageOutcome.Processed,
             1 => MessageOutcome.Failed,
-            _ => MessageOutcome.Skipped
+            _ => MessageOutcome.Duplicate
         }));
 
         await consumer.HandleAsync(Batch($"{run}-a", $"{run}-b", $"{run}-c"), CancellationToken.None);

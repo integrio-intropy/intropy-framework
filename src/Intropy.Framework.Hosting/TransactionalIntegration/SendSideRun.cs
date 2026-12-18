@@ -44,7 +44,7 @@ internal class SendSideRun(
     /// <param name="delivered">Called only for probes, with their message id: lets the
     /// <see cref="InternalQueueReadinessGate"/> correlate delivery with probes from this run.</param>
     /// <returns>The messages this run consumed, by their last outcome: acknowledged as
-    /// <c>Processed</c>, idempotent duplicates as <c>Skipped</c>, and messages left for
+    /// <c>Processed</c>, idempotent duplicates and messages a step cancelled as <c>Skipped</c>, and messages left for
     /// redelivery — returned for retry, unrouted, or still in flight when the grace period ended —
     /// as <c>Failed</c>. A message interrupted because the host is stopping is left for redelivery
     /// but not counted: host cancellation is not a failure. An internal queue probe is acknowledged
@@ -135,7 +135,7 @@ internal class SendSideRun(
             // An unrouted message (no send pipeline for its source port) is left for redelivery
             // too: the integration does not acknowledge it, so it fails the run like a failure.
             Failed: tallied.Count(o => o is MessageOutcome.Failed or MessageOutcome.Unrouted) + unfinished,
-            Skipped: tallied.Count(o => o == MessageOutcome.Skipped));
+            Skipped: tallied.Count(o => o is MessageOutcome.Duplicate or MessageOutcome.Cancelled));
         _logger.LogInformation(
             "Consumed messages for {Component}: {Processed} processed, {Failed} left for redelivery, {Skipped} skipped",
             componentName, summary.Processed, summary.Failed, summary.Skipped);

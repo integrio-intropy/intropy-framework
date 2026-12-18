@@ -107,6 +107,21 @@ public class GatewayComponentTests
     }
 
     [Fact]
+    public async Task Post_WithAnItemAStepCancels_AnswersOkWithTheReason_WithoutPublishing()
+    {
+        await using var host = new GatewayTestHost<CancellingOrderGateway>();
+
+        using var response = await host.PostAsync(EmptyOrder);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<GatewayResponses.CancelledBody>();
+        Assert.True(body!.Cancelled);
+        Assert.Equal("Order has no lines", body.Reason);
+        Assert.Equal(0, host.Topic.Count);
+        Assert.Empty(host.Idempotency.Committed);
+    }
+
+    [Fact]
     public async Task Post_WithoutIdempotency_PublishesEveryResendWithoutCallingTheService()
     {
         await using var host = new GatewayTestHost<NoIdempotencyGateway>();

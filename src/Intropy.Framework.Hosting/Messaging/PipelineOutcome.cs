@@ -10,12 +10,15 @@ namespace Intropy.Framework.Hosting.Messaging;
 /// <param name="Exception">The exception that failed the message, if one did; recorded on its span.</param>
 /// <param name="Rejected">Whether a <see cref="MessageOutcome.Processed"/> message was rejected on
 /// business grounds: a business incident was routed for it instead of loading it.</param>
+/// <param name="CancelReason">Why a step stopped a <see cref="MessageOutcome.Cancelled"/> message, when
+/// the step said.</param>
 internal readonly record struct PipelineOutcome(
     MessageOutcome Outcome,
     string? ErrorType = null,
     string? Description = null,
     Exception? Exception = null,
-    bool Rejected = false)
+    bool Rejected = false,
+    string? CancelReason = null)
 {
     /// <summary>The <c>error.type</c> of a message whose processing was cancelled or aborted without
     /// the host stopping. The <see cref="MessageConsumer"/> refines it to <see cref="Timeout"/> or
@@ -55,7 +58,10 @@ internal readonly record struct PipelineOutcome(
         StepResult<T>.RoutedIncident routed => new PipelineOutcome(MessageOutcome.Processed,
             Description: routed.Description, Rejected: true),
         StepResult<T>.Success => new PipelineOutcome(MessageOutcome.Processed),
-        StepResult<T>.Cancelled => new PipelineOutcome(MessageOutcome.Skipped),
+        // The idempotency check's cancellation is a duplicate; any other step's is its own decision.
+        StepResult<T>.Duplicate => new PipelineOutcome(MessageOutcome.Duplicate),
+        StepResult<T>.Cancelled cancelled => new PipelineOutcome(MessageOutcome.Cancelled,
+            CancelReason: cancelled.Reason),
         StepResult<T>.Aborted when interrupt.IsCancellationRequested => new PipelineOutcome(MessageOutcome.Interrupted),
         StepResult<T>.Aborted => Failed(Aborted, "Processing was aborted without the host stopping"),
         StepResult<T>.TechnicalFailure failure => Failed("technical_failure", failure.Value.Description),

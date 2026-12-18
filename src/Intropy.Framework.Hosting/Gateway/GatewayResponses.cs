@@ -12,6 +12,7 @@ namespace Intropy.Framework.Hosting.Gateway;
 /// <list type="table">
 /// <item><term><see cref="GatewayOutcome.Published"/></term><description><c>202 Accepted</c>, the event id in the body.</description></item>
 /// <item><term><see cref="GatewayOutcome.Duplicate"/></term><description><c>200 OK</c>.</description></item>
+/// <item><term><see cref="GatewayOutcome.Cancelled"/></term><description><c>200 OK</c>, the step's reason in the body.</description></item>
 /// <item><term><see cref="GatewayOutcome.Rejected"/></term><description><c>422</c> problem details.</description></item>
 /// <item><term><see cref="GatewayOutcome.TooLarge"/></term><description><c>413</c> problem details.</description></item>
 /// <item><term><see cref="GatewayOutcome.Unavailable"/></term><description><c>503</c> problem details with <c>Retry-After</c>.</description></item>
@@ -34,6 +35,9 @@ public static class GatewayResponses
                 new PublishedBody(published.RequestId, published.EventId), statusCode: StatusCodes.Status202Accepted),
             GatewayOutcome.Duplicate duplicate => Results.Json(
                 new DuplicateBody(duplicate.RequestId, Duplicate: true), statusCode: StatusCodes.Status200OK),
+            GatewayOutcome.Cancelled cancelled => Results.Json(
+                new CancelledBody(cancelled.RequestId, Cancelled: true, cancelled.Reason),
+                statusCode: StatusCodes.Status200OK),
             GatewayOutcome.Rejected rejected => Problem(StatusCodes.Status422UnprocessableEntity,
                 "The item was rejected", rejected.Description, rejected.RequestId),
             GatewayOutcome.TooLarge tooLarge => Problem(StatusCodes.Status413PayloadTooLarge,
@@ -63,6 +67,12 @@ public static class GatewayResponses
     /// <param name="RequestId">The request's identity.</param>
     /// <param name="Duplicate">Always true.</param>
     public sealed record DuplicateBody(string RequestId, bool Duplicate);
+
+    /// <summary>The body of a <c>200</c> for an item a step cancelled.</summary>
+    /// <param name="RequestId">The request's identity.</param>
+    /// <param name="Cancelled">Always true.</param>
+    /// <param name="Reason">Why the item was stopped, when the step said.</param>
+    public sealed record CancelledBody(string RequestId, bool Cancelled, string? Reason);
 
     /// <summary>Sets <c>Retry-After</c>, in whole seconds, then writes the inner result.</summary>
     private sealed class RetryAfterResult(IResult inner, TimeSpan retryAfter) : IResult

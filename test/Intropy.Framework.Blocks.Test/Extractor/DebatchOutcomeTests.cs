@@ -8,12 +8,13 @@ namespace Intropy.Framework.Blocks.Test.Extractor;
 
 public class DebatchOutcomeTests
 {
-    // One letter per item: P published, D duplicate, I routed incident, N a business failure not to be
+    // One letter per item: P published, D duplicate, C cancelled by a step, I routed incident, N a business failure not to be
     // tried again, R a business failure to be tried again, T technical failure, A aborted.
     private static StepResult<CloudEvent> Item(char kind) => kind switch
     {
         'P' => new StepResult<CloudEvent>.Success(new CloudEvent { Id = "e" }),
-        'D' => new StepResult<CloudEvent>.Cancelled(),
+        'D' => new StepResult<CloudEvent>.Duplicate(),
+        'C' => new StepResult<CloudEvent>.Cancelled("test order"),
         'I' => new StepResult<CloudEvent>.RoutedIncident(new CloudEvent(), "rejected"),
         'N' => new StepResult<CloudEvent>.BusinessFailure(new BusinessIncidentData { Description = "rejected" }, false),
         'R' => new StepResult<CloudEvent>.BusinessFailure(new BusinessIncidentData { Description = "down" }),
@@ -26,7 +27,10 @@ public class DebatchOutcomeTests
     [InlineData("", "Success")]
     [InlineData("PPP", "Success")]
     [InlineData("PDP", "Success")]
-    [InlineData("DDD", "Cancelled")]
+    [InlineData("DDD", "Duplicate")]
+    [InlineData("CCC", "Cancelled")]
+    [InlineData("DCD", "Cancelled")]
+    [InlineData("PCP", "Success")]
     [InlineData("PIP", "RoutedIncident")]
     [InlineData("PNP", "RoutedIncident")]
     [InlineData("DII", "RoutedIncident")]
@@ -40,6 +44,16 @@ public class DebatchOutcomeTests
         var result = DebatchOutcome.Fold([.. items.Select(Item)]);
 
         Assert.Equal(expected, result.GetType().Name);
+    }
+
+    [Fact]
+    public void Fold_ACancelledFileCarriesTheStepsReason_WhenTheyAllGaveTheSame()
+    {
+        var same = DebatchOutcome.Fold([Item('C'), Item('D'), Item('C')]);
+        var differing = DebatchOutcome.Fold([Item('C'), new StepResult<CloudEvent>.Cancelled("not for this system")]);
+
+        Assert.Equal("test order", Assert.IsType<StepResult<IReadOnlyList<CloudEvent>>.Cancelled>(same).Reason);
+        Assert.Null(Assert.IsType<StepResult<IReadOnlyList<CloudEvent>>.Cancelled>(differing).Reason);
     }
 
     [Fact]

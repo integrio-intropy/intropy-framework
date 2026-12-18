@@ -110,7 +110,10 @@ internal sealed class DeclaredBatchExtractorRoute<TBatch, TItem, TOutput, TCtx>(
             StepResult<IReadOnlyList<CloudEvent>>.RoutedIncident routed =>
                 new StepResult<CloudEvent>.RoutedIncident(Last(routed.Value), routed.Description),
             StepResult<IReadOnlyList<CloudEvent>>.Success success => new StepResult<CloudEvent>.Success(Last(success.Value)),
-            StepResult<IReadOnlyList<CloudEvent>>.Cancelled => new StepResult<CloudEvent>.Cancelled(),
+            StepResult<IReadOnlyList<CloudEvent>>.Duplicate duplicate =>
+                new StepResult<CloudEvent>.Duplicate(duplicate.Reason),
+            StepResult<IReadOnlyList<CloudEvent>>.Cancelled cancelled =>
+                new StepResult<CloudEvent>.Cancelled(cancelled.Reason),
             StepResult<IReadOnlyList<CloudEvent>>.BusinessFailure failure =>
                 new StepResult<CloudEvent>.BusinessFailure(failure.Value, failure.Retriable),
             StepResult<IReadOnlyList<CloudEvent>>.TechnicalFailure failure =>

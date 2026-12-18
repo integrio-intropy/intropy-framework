@@ -259,7 +259,7 @@ public class BulkLoaderTests
         var results = await pipeline.Execute(batch);
 
         Assert.IsType<StepResult<LoaderCustomerOut>.Success>(results[0].Result);
-        Assert.IsType<StepResult<LoaderCustomerOut>.Cancelled>(results[1].Result);
+        Assert.IsType<StepResult<LoaderCustomerOut>.Duplicate>(results[1].Result);
         Assert.IsType<StepResult<LoaderCustomerOut>.Success>(results[2].Result);
         Assert.Equal(2, sender.Calls[0].Count);
         await _idempotencyServiceClient.DidNotReceive().CommitAsync(Arg.Is<MessageInfo>(m => m.Id == "2"));

@@ -24,9 +24,14 @@ internal static class ItemSettlement
     internal const string SpanName = "Item.Settled";
 
     /// <summary>How the unit was completed: <see cref="OutcomeNames.Completed"/>,
-    /// <see cref="OutcomeNames.Duplicate"/>, <see cref="OutcomeNames.Rejected"/> or
-    /// <see cref="OutcomeNames.Unrouted"/>.</summary>
+    /// <see cref="OutcomeNames.Duplicate"/>, <see cref="OutcomeNames.Cancelled"/>,
+    /// <see cref="OutcomeNames.Rejected"/> or <see cref="OutcomeNames.Unrouted"/>.</summary>
     internal const string OutcomeAttribute = "intropy.item.outcome";
+
+    /// <summary>Why a pipeline step stopped a <see cref="OutcomeNames.Cancelled"/> unit, as the
+    /// step said it. On the completion span and on the unit's root span, under the same name, and
+    /// absent when the step gave no reason.</summary>
+    internal const string CancelReasonAttribute = "intropy.cancel_reason";
 
     /// <summary>What the unit is: one of <see cref="Kinds"/>.</summary>
     internal const string KindAttribute = "intropy.item.kind";
@@ -49,7 +54,9 @@ internal static class ItemSettlement
     /// <param name="kind">What the unit is: one of <see cref="Kinds"/>.</param>
     /// <param name="outcome">How it was completed: see <see cref="OutcomeAttribute"/>.</param>
     /// <param name="attempt">The delivery attempt that completed a message; null for other units.</param>
-    internal static void Record(Activity? unit, string kind, string outcome, long? attempt = null)
+    /// <param name="cancelReason">Why a step stopped a cancelled unit; null when it did not say.</param>
+    internal static void Record(Activity? unit, string kind, string outcome, long? attempt = null,
+        string? cancelReason = null)
     {
         if (unit is null)
             return;
@@ -61,6 +68,8 @@ internal static class ItemSettlement
         };
         if (attempt is not null)
             tags.Add(AttemptAttribute, attempt.Value);
+        if (cancelReason is not null)
+            tags.Add(CancelReasonAttribute, cancelReason);
 
         // Starting a span makes it current, and stopping one created from a parent context does
         // not restore what was current before: keep the caller's current span.

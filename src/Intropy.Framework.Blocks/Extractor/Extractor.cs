@@ -75,7 +75,7 @@ public class Extractor<TInput, TOutput, TCtx>(
                 .AddStep(deserializer)
                 .AddExtractSteps(extractors)
                 .AddStep(validator)
-                .AddOptionalStep(idempotencyChecker)
+                .AddIdempotencyCheck(idempotencyChecker)
                 .AddStep(transformer)
                 .AddStep(serializer)
                 .AddStep(sender)

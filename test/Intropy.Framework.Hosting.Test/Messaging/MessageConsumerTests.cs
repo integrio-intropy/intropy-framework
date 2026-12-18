@@ -42,7 +42,8 @@ public class MessageConsumerTests
 
     [Theory]
     [InlineData(nameof(MessageOutcome.Processed), Status.Success)]
-    [InlineData(nameof(MessageOutcome.Skipped), Status.Success)]
+    [InlineData(nameof(MessageOutcome.Duplicate), Status.Success)]
+    [InlineData(nameof(MessageOutcome.Cancelled), Status.Success)]
     [InlineData(nameof(MessageOutcome.Failed), Status.Retry)]
     [InlineData(nameof(MessageOutcome.Interrupted), Status.Retry)]
     [InlineData(nameof(MessageOutcome.Unrouted), Status.Retry)]
@@ -443,7 +444,8 @@ public class MessageConsumerTests
 
     [Theory]
     [InlineData(nameof(MessageOutcome.Processed), "completed", null)]
-    [InlineData(nameof(MessageOutcome.Skipped), "duplicate", null)]
+    [InlineData(nameof(MessageOutcome.Duplicate), "duplicate", null)]
+    [InlineData(nameof(MessageOutcome.Cancelled), "cancelled", null)]
     [InlineData(nameof(MessageOutcome.Failed), "failed", "technical_failure")]
     [InlineData(nameof(MessageOutcome.Interrupted), "interrupted", null)]
     [InlineData(nameof(MessageOutcome.Unrouted), "unrouted", "unrouted")]
@@ -495,7 +497,8 @@ public class MessageConsumerTests
     [Theory]
     [InlineData(nameof(MessageOutcome.Processed), false, "completed")]
     [InlineData(nameof(MessageOutcome.Processed), true, "rejected")]
-    [InlineData(nameof(MessageOutcome.Skipped), false, "duplicate")]
+    [InlineData(nameof(MessageOutcome.Duplicate), false, "duplicate")]
+    [InlineData(nameof(MessageOutcome.Cancelled), false, "cancelled")]
     [InlineData(nameof(MessageOutcome.Unrouted), false, "unrouted")]
     public async Task HandleAsync_WritesTheCompletionSpan_UnderTheConsumerSpan_WhenTheMessageIsCompleted(
         string outcome, bool rejected, string expected)
@@ -517,6 +520,42 @@ public class MessageConsumerTests
         Assert.Equal("message", settled.GetTagItem("intropy.item.kind"));
         Assert.Equal(1L, settled.GetTagItem("intropy.item.attempt"));
         Assert.Equal(ActivityStatusCode.Ok, settled.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsync_RecordsWhyAStepCancelledTheMessage_OnTheConsumerAndCompletionSpans()
+    {
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var id = $"msg-cancelled-{Guid.NewGuid()}";
+        using var consumer = Consumer((_, _, _, _) => Task.FromResult(new HandledMessage(
+            new PipelineOutcome(MessageOutcome.Cancelled, CancelReason: "test order"))));
+
+        var response = await consumer.HandleAsync(Request(id), CancellationToken.None);
+
+        Assert.Equal(Status.Success, response.Status);
+        var process = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == id);
+        Assert.Equal("cancelled", process.GetTagItem("intropy.message.outcome"));
+        Assert.Equal("test order", process.GetTagItem("intropy.cancel_reason"));
+        Assert.Equal(ActivityStatusCode.Unset, process.Status); // deliberately stopped: not an error
+        var settled = Assert.Single(stopped(), a => a.DisplayName == "Item.Settled" && a.ParentSpanId == process.SpanId);
+        Assert.Equal("cancelled", settled.GetTagItem("intropy.item.outcome"));
+        Assert.Equal("test order", settled.GetTagItem("intropy.cancel_reason"));
+    }
+
+    [Fact]
+    public async Task HandleAsync_ADuplicate_CarriesNoCancelReason()
+    {
+        using var listener = Listen();
+        var stopped = CaptureStopped(listener);
+        var id = $"msg-duplicate-{Guid.NewGuid()}";
+        using var consumer = Consumer(Returns(MessageOutcome.Duplicate));
+
+        await consumer.HandleAsync(Request(id), CancellationToken.None);
+
+        var process = Assert.Single(stopped(), a => (string?)a.GetTagItem("messaging.message.id") == id);
+        Assert.Equal("duplicate", process.GetTagItem("intropy.message.outcome"));
+        Assert.Null(process.GetTagItem("intropy.cancel_reason"));
     }
 
     [Theory]

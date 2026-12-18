@@ -70,7 +70,7 @@ public class SendPipeline<TInput, TOutput, TCtx>(
                 .AddOptionalStep(ArchiveSteps.OnReceipt<TCtx>(archive, logger))
                 .AddStep(deserializer)
                 .AddExtractSteps(extractors)
-                .AddOptionalStep(idempotencyChecker)
+                .AddIdempotencyCheck(idempotencyChecker)
                 .AddStep(validator)
                 .AddStep(transformer)
                 .AddStep(serializer)

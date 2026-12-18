@@ -95,5 +95,9 @@ public abstract class TechnicalStep<TIn, TOut, TCtx>
         {
             activity.SetTag("step.technical_failure_message", tf.Value.Description);
         }
+        else if (result is TechnicalStepResult<TOut>.Cancelled { Reason: { } reason })
+        {
+            activity.SetTag(Core.StepTracing.CancelReasonTag, reason);
+        }
     }
 }
