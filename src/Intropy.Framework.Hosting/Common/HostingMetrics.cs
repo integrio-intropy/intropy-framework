@@ -35,6 +35,10 @@ internal static class HostingMetrics
         "intropy.job.duration", "s", "Duration of job runs, by outcome. Waiting for the Dapr sidecar and shutting it down are not included.",
         advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = JobDurationBuckets });
 
+    private static readonly Counter<long> Triggers = Meter.CreateCounter<long>(
+        "intropy.job.triggers", "{trigger}",
+        "Triggers that reached a job, by whether they started a run or were skipped.");
+
     private static readonly Counter<long> SweptItems = Meter.CreateCounter<long>(
         "intropy.sweep.items", "{item}", "Source items swept, of every kind of source (files included), by outcome.");
 
@@ -85,6 +89,15 @@ internal static class HostingMetrics
         if (duration is { } elapsed)
             JobDuration.Record(elapsed.TotalSeconds, tags);
     }
+
+    /// <summary>Counts a trigger that reached a job: <paramref name="started"/> when it started a
+    /// run, otherwise skipped.</summary>
+    internal static void RecordJobTrigger(string jobName, bool started) =>
+        Triggers.Add(1, new TagList
+        {
+            { "intropy.job.name", jobName },
+            { "intropy.job.trigger.result", started ? "started" : "skipped" }
+        });
 
     internal static void RecordGatewayRequest(string componentName, string sourcePort, string outcome,
         TimeSpan duration)
