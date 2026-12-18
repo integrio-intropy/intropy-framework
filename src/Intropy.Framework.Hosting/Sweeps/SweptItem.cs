@@ -39,9 +39,17 @@ public abstract class SweptItem
     /// a file's name. The framework adds the source port and the pickup time itself.</summary>
     public virtual IReadOnlyDictionary<string, string> Metadata => NoMetadata;
 
-    /// <summary>What the item is, for its completion span's <c>intropy.item.kind</c>: a file, a
-    /// row; <c>item</c> for a source the framework does not know.</summary>
-    internal virtual string Kind => "item";
+    /// <summary>What the item is, for its completion span's <c>intropy.item.kind</c>: <c>file</c>,
+    /// <c>row</c>, <c>message</c>; <c>item</c> for a source that does not say. A kind of source
+    /// written outside the framework overrides it with what its items are, such as <c>message</c> for
+    /// a queue's messages, so its completions are counted with the framework's own.</summary>
+    protected internal virtual string Kind => "item";
+
+    /// <summary>The delivery attempt this is, counted from 1, for its completion span's
+    /// <c>intropy.item.attempt</c>: a source that counts deliveries, such as a queue's delivery
+    /// count, overrides it. Null, the default, for an item that is not delivered again (a file, a
+    /// row), and the span then has no attempt.</summary>
+    protected internal virtual long? Attempt => null;
 
     /// <summary>Set by the component's handler when it routed a business incident for the item
     /// instead of handling it, so its completion span says <c>rejected</c>.</summary>

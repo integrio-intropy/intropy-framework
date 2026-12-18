@@ -3,6 +3,7 @@ using Intropy.Contracts.IdempotencyService;
 using Intropy.Framework.Blocks.BulkLoader;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;

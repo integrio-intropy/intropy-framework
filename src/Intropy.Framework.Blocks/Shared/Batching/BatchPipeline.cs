@@ -1,18 +1,18 @@
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 
-namespace Intropy.Framework.Blocks.BulkLoader;
+namespace Intropy.Framework.Blocks.Shared.Batching;
 
 /// <summary>
-/// Pipeline functionality for resuming a per-message chain after a batch step, built entirely on
+/// Pipeline functionality for resuming a per-item chain after a batch step, built entirely on
 /// <see cref="Intropy.Framework.Core.Pipeline.Core.Pipeline"/>'s own public surface
 /// (<c>Start</c>/<c>AddStep</c>/<c>AddOptionalStep</c>/<c>AddFinalizer</c>) — no changes to
 /// <see cref="Intropy.Framework.Core"/> itself.
 /// </summary>
-public static class BulkPipeline
+public static class BatchPipeline
 {
     /// <summary>
-    /// Resumes a per-message chain from an already-produced <see cref="StepResult{T}"/> — a batch
-    /// step's verdict for this message, or an untouched pass-through of an earlier failure — exactly
+    /// Resumes a per-item chain from an already-produced <see cref="StepResult{T}"/> — a batch
+    /// step's verdict for this item, or an untouched pass-through of an earlier failure — exactly
     /// as <see cref="Intropy.Framework.Core.Pipeline.Core.Pipeline.Start{T,TCtx}"/> begins one from a
     /// raw value wrapped in <see cref="StepResult{T}.Success"/>. Every
     /// <c>AddStep</c>/<c>AddOptionalStep</c>/<c>AddFinalizer</c> overload applies unchanged to what

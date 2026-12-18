@@ -144,7 +144,7 @@ public class BulkLoaderCallbackDaprTests(BulkLoaderDaprFixture dapr) : IClassFix
             var process = Assert.Single(trace, s => s.Kind == ActivityKind.Consumer);
             var pipeline = Assert.Single(trace, s => s.DisplayName.StartsWith("Pipeline.", StringComparison.Ordinal));
             Assert.Equal(process.SpanId, pipeline.ParentSpanId);
-            var send = Assert.Single(trace, s => s.DisplayName == "Step.BulkSend");
+            var send = Assert.Single(trace, s => s.DisplayName == "Step.BatchSend");
             Assert.Equal(pipeline.SpanId, send.ParentSpanId);
             var batch = Assert.Single(spans.RootsLinkedTo(pipeline));
             Assert.Equal(batch.SpanId, Assert.Single(send.Links).Context.SpanId);

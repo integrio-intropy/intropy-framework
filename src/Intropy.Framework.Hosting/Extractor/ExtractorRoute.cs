@@ -26,9 +26,11 @@ internal abstract class ExtractorRoute<TCtx> where TCtx : Context
     public abstract PortMatch? Match { get; }
 
     /// <summary>The route's pipeline for the items of <paramref name="port"/>, in
-    /// <paramref name="scope"/>.</summary>
+    /// <paramref name="scope"/>. A debatching route makes each item's context with
+    /// <paramref name="contextFactory"/>, the one the file's context was made with.</summary>
     /// <exception cref="InvalidOperationException">The pipeline cannot be composed.</exception>
-    public abstract ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port);
+    public abstract ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port,
+        ContextFactory<TCtx> contextFactory);
 
     /// <summary>Runs <paramref name="pipeline"/> as a host does: continuing the item's trace.</summary>
     protected static ExtractorRun<TCtx> Run<TInput, TOutput>(Extractor<TInput, TOutput, TCtx> pipeline) =>
@@ -42,7 +44,8 @@ internal sealed class RegisteredExtractorRoute<TInput, TOutput, TCtx> : Extracto
 {
     public override PortMatch? Match => null;
 
-    public override ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port) =>
+    public override ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port,
+        ContextFactory<TCtx> contextFactory) =>
         Run(scope.GetRequiredService<Extractor<TInput, TOutput, TCtx>>());
 }
 
@@ -57,7 +60,8 @@ internal sealed class DeclaredExtractorRoute<TInput, TOutput, TCtx>(
 {
     public override PortMatch? Match => match;
 
-    public override ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port)
+    public override ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port,
+        ContextFactory<TCtx> contextFactory)
     {
         var name = match?.Describe();
         return Run(RouteComposition.Build("Extractor", name, componentName, () =>
@@ -70,4 +74,53 @@ internal sealed class DeclaredExtractorRoute<TInput, TOutput, TCtx>(
                 .WithArchive(ArchiveStoreServiceCollectionExtensions.PolicyFor(scope))
                 .Build()));
     }
+}
+
+/// <summary>A debatching route declared with <see cref="ExtractorRoutes{TCtx}.OnBatch{TBatch,TItem,TOutput}"/>
+/// or <see cref="ExtractorRoutes{TCtx}.OnAnyBatch{TBatch,TItem,TOutput}"/>: each file its match selects
+/// is split into items, each published on its own, and the items' results fold into the file's one
+/// result, so a file with an item not done is kept for the next run.</summary>
+internal sealed class DeclaredBatchExtractorRoute<TBatch, TItem, TOutput, TCtx>(
+    PortMatch? match,
+    Func<DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx>, IServiceProvider,
+        DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx>> configurePipeline)
+    : ExtractorRoute<TCtx> where TCtx : Context
+{
+    public override PortMatch? Match => match;
+
+    public override ExtractorRun<TCtx> Resolve(IServiceProvider scope, string componentName, string port,
+        ContextFactory<TCtx> contextFactory)
+    {
+        var name = match?.Describe();
+        var pipeline = RouteComposition.Build("Extractor", name, componentName, () =>
+            ExtractorClaimCheck.Apply(
+                    configurePipeline(DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx>.Create(
+                        name is null ? $"{componentName}.Process" : $"{componentName}.Process.{name}", scope,
+                        contextFactory, port), scope), scope)
+                .WithArchive(ArchiveStoreServiceCollectionExtensions.PolicyFor(scope))
+                .Build());
+        return async (content, context, ct) => ToSweepResult((await pipeline.Execute(content, context, ct)).Result);
+    }
+
+    /// <summary>The file's folded result as the sweep reads it: only the outcome matters to the sweep,
+    /// so a success carries the last event published, or an empty one.</summary>
+    private static StepResult<CloudEvent> ToSweepResult(StepResult<IReadOnlyList<CloudEvent>> result) =>
+        result switch
+        {
+            StepResult<IReadOnlyList<CloudEvent>>.RoutedIncident routed =>
+                new StepResult<CloudEvent>.RoutedIncident(Last(routed.Value), routed.Description),
+            StepResult<IReadOnlyList<CloudEvent>>.Success success => new StepResult<CloudEvent>.Success(Last(success.Value)),
+            StepResult<IReadOnlyList<CloudEvent>>.Duplicate duplicate =>
+                new StepResult<CloudEvent>.Duplicate(duplicate.Reason),
+            StepResult<IReadOnlyList<CloudEvent>>.Cancelled cancelled =>
+                new StepResult<CloudEvent>.Cancelled(cancelled.Reason),
+            StepResult<IReadOnlyList<CloudEvent>>.BusinessFailure failure =>
+                new StepResult<CloudEvent>.BusinessFailure(failure.Value, failure.Retriable),
+            StepResult<IReadOnlyList<CloudEvent>>.TechnicalFailure failure =>
+                new StepResult<CloudEvent>.TechnicalFailure(failure.Value),
+            StepResult<IReadOnlyList<CloudEvent>>.Aborted => new StepResult<CloudEvent>.Aborted(),
+            _ => throw new ArgumentOutOfRangeException(nameof(result), result, "Unknown result.")
+        };
+
+    private static CloudEvent Last(IReadOnlyList<CloudEvent> events) => events.Count > 0 ? events[^1] : new CloudEvent();
 }

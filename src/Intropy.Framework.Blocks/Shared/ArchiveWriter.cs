@@ -67,16 +67,18 @@ internal static class ArchiveWriter
     }
 
     /// <summary>The item's id: the message id of a Transactional Integration's queued message, the
-    /// CloudEvent id of a loader's event, the file name of a swept file, or the request id of a
-    /// gateway's request. Message ids come first because a queued message also carries the file name
-    /// it was received as, and two messages can come from files of the same name.</summary>
+    /// CloudEvent id of a loader's event, the file name of a swept file, the source item of any other
+    /// swept item (a message, a polled read), or the request id of a gateway's request. Message ids
+    /// come first because a queued message also carries the file name it was received as, and two
+    /// messages can come from files of the same name.</summary>
     private static string ItemIdOf(Context context) =>
         Get(context, ContextKeys.MessageId)
         ?? Get(context, CloudEventContextKeys.Id)
         ?? Get(context, SourceContextKeys.FileName)
+        ?? Get(context, SourceContextKeys.SourceItem)
         ?? Get(context, SourceContextKeys.RequestId)
         ?? throw new InvalidOperationException(
-            "The item cannot be archived: its context names no message id, event id, file name or request id.");
+            "The item cannot be archived: its context names no message id, event id, file name, source item or request id.");
 
     /// <summary>When the item was received, else the event's time, else now. The first two are
     /// stable across redeliveries, which is what keeps a redelivered message on its own key.</summary>

@@ -3,6 +3,7 @@ using Intropy.Contracts.BusinessIncidentService;
 using Intropy.Contracts.IdempotencyService;
 using Intropy.Framework.Blocks.BulkLoader.Steps;
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Configuration;
 using Intropy.Framework.Core.Pipeline.Abstractions.Failures;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
@@ -572,7 +573,7 @@ public class BulkLoaderTests
             Assert.Equal(parent.SpanId, message.ParentSpanId);
             // Every step, before the send and after it, sits directly under the message's one span.
             Assert.All(trace.Where(s => s != message), s => Assert.Equal(message.SpanId, s.ParentSpanId));
-            Assert.Contains(trace, s => s.DisplayName == "Step.BulkSend");
+            Assert.Contains(trace, s => s.DisplayName == "Step.BatchSend");
             Assert.Contains(trace, s => s.DisplayName == "Finalizer.RouteBusinessIncidents");
         }
     }
@@ -601,7 +602,7 @@ public class BulkLoaderTests
         {
             // The message's part in the call spans the call itself, carries the message's own verdict
             // and leads back to the call.
-            var send = spans.InTrace(message.TraceId).Single(s => s.DisplayName == "Step.BulkSend");
+            var send = spans.InTrace(message.TraceId).Single(s => s.DisplayName == "Step.BatchSend");
             Assert.Equal(message.SpanId, send.ParentSpanId);
             Assert.Equal(batch.StartTimeUtc, send.StartTimeUtc);
             Assert.Equal(batch.Duration, send.Duration);
@@ -623,9 +624,9 @@ public class BulkLoaderTests
         await pipeline.Execute([(Payload("1", "Alice"), NewContext("m1")), (Payload("2", "Bob"), NewContext("m2"))],
             parents);
 
-        Assert.Equal("success", spans.InTrace(parents[0].TraceId).Single(s => s.DisplayName == "Step.BulkSend")
+        Assert.Equal("success", spans.InTrace(parents[0].TraceId).Single(s => s.DisplayName == "Step.BatchSend")
             .GetTagItem("step.result"));
-        var rejected = spans.InTrace(parents[1].TraceId).Single(s => s.DisplayName == "Step.BulkSend");
+        var rejected = spans.InTrace(parents[1].TraceId).Single(s => s.DisplayName == "Step.BatchSend");
         Assert.Equal("business_failure", rejected.GetTagItem("step.result"));
         Assert.Equal("rejected", rejected.GetTagItem("step.business_failure_message"));
     }
@@ -642,7 +643,7 @@ public class BulkLoaderTests
 
         var invalid = spans.InTrace(parents[1].TraceId);
         var message = Assert.Single(invalid, s => s.DisplayName == "Pipeline.BulkLoaderTest");
-        Assert.DoesNotContain(invalid, s => s.DisplayName == "Step.BulkSend");
+        Assert.DoesNotContain(invalid, s => s.DisplayName == "Step.BatchSend");
         Assert.Contains(invalid, s => s.DisplayName == "Finalizer.RouteBusinessIncidents");
         var sent = spans.InTrace(parents[0].TraceId).Single(s => s.DisplayName == "Pipeline.BulkLoaderTest");
         var batch = spans.BatchLinkedTo(sent);
@@ -663,7 +664,7 @@ public class BulkLoaderTests
         var messages = trace.Where(s => s.DisplayName == "Pipeline.BulkLoaderTest").ToList();
         Assert.Equal(2, messages.Count);
         Assert.All(messages, m => Assert.Equal(caller.SpanId, m.ParentSpanId));
-        Assert.All(messages, m => Assert.Single(trace, s => s.DisplayName == "Step.BulkSend" && s.ParentSpanId == m.SpanId));
+        Assert.All(messages, m => Assert.Single(trace, s => s.DisplayName == "Step.BatchSend" && s.ParentSpanId == m.SpanId));
         Assert.Same(caller, Activity.Current);
     }
 
@@ -682,7 +683,7 @@ public class BulkLoaderTests
             var trace = spans.InTrace(parent.TraceId);
             Assert.Equal(ActivityStatusCode.Error,
                 trace.Single(s => s.DisplayName == "Pipeline.BulkLoaderTest").Status);
-            Assert.Equal(ActivityStatusCode.Error, trace.Single(s => s.DisplayName == "Step.BulkSend").Status);
+            Assert.Equal(ActivityStatusCode.Error, trace.Single(s => s.DisplayName == "Step.BatchSend").Status);
         }
 
         var sent = spans.InTrace(parents[0].TraceId).Single(s => s.DisplayName == "Pipeline.BulkLoaderTest");
@@ -700,7 +701,7 @@ public class BulkLoaderTests
 
         var messages = parents.Select(p => spans.InTrace(p.TraceId).Single(s => s.DisplayName == "Pipeline.BulkLoaderTest"))
             .ToList();
-        var lookup = spans.BatchLinkedTo(messages[0], "Step.BulkExtract");
+        var lookup = spans.BatchLinkedTo(messages[0], "Step.BatchExtract");
         Assert.Equal(default, lookup.ParentSpanId);
         Assert.Equal(messages.Select(m => m.SpanId.ToHexString()).Order(),
             lookup.Links.Select(l => l.Context.SpanId.ToHexString()).Order());
@@ -709,7 +710,7 @@ public class BulkLoaderTests
         foreach (var message in messages)
         {
             var trace = spans.InTrace(message.TraceId);
-            var part = trace.Single(s => s.DisplayName == "Step.BulkExtract");
+            var part = trace.Single(s => s.DisplayName == "Step.BatchExtract");
             Assert.Equal(lookup.StartTimeUtc, part.StartTimeUtc);
             Assert.Equal(lookup.SpanId, Assert.Single(part.Links).Context.SpanId);
             // Every step, on either side of both batch steps, sits directly under the message's one span.
@@ -728,8 +729,8 @@ public class BulkLoaderTests
 
         var rejected = spans.InTrace(parents[1].TraceId);
         Assert.Equal("business_failure",
-            rejected.Single(s => s.DisplayName == "Step.BulkExtract").GetTagItem("step.result"));
-        Assert.DoesNotContain(rejected, s => s.DisplayName == "Step.BulkSend");
+            rejected.Single(s => s.DisplayName == "Step.BatchExtract").GetTagItem("step.result"));
+        Assert.DoesNotContain(rejected, s => s.DisplayName == "Step.BatchSend");
     }
 
     [Fact]
@@ -747,8 +748,8 @@ public class BulkLoaderTests
             var trace = spans.InTrace(parent.TraceId);
             Assert.Equal(ActivityStatusCode.Error,
                 trace.Single(s => s.DisplayName == "Pipeline.BulkLoaderTest").Status);
-            Assert.Equal(ActivityStatusCode.Error, trace.Single(s => s.DisplayName == "Step.BulkExtract").Status);
-            Assert.DoesNotContain(trace, s => s.DisplayName == "Step.BulkSend");
+            Assert.Equal(ActivityStatusCode.Error, trace.Single(s => s.DisplayName == "Step.BatchExtract").Status);
+            Assert.DoesNotContain(trace, s => s.DisplayName == "Step.BatchSend");
         }
     }
 
@@ -784,7 +785,7 @@ public class BulkLoaderTests
 
         /// <summary>The batch step's span, the send's by default, that links to
         /// <paramref name="message"/>.</summary>
-        public Activity BatchLinkedTo(Activity message, string step = "Step.BulkSend")
+        public Activity BatchLinkedTo(Activity message, string step = "Step.BatchSend")
         {
             lock (_stopped)
                 return _stopped.Single(s => s.DisplayName == step &&

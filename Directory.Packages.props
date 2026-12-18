@@ -23,6 +23,10 @@
     <!-- Lifts Microsoft.Data.Sqlite's transitive native SQLite 2.1.11, which has a known vulnerability. -->
     <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
 
+    <!-- Azure Service Bus and its sign-in: referenced only by Intropy.Framework.Adapters.ServiceBus -->
+    <PackageVersion Include="Azure.Identity" Version="1.21.0" />
+    <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
+
     <!-- Microsoft Extensions -->
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.8" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.8" />

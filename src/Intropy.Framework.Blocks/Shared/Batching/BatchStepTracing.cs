@@ -3,7 +3,7 @@ using Intropy.Framework.Blocks.Common;
 using Intropy.Framework.Core.Pipeline.Abstractions.Results;
 using Intropy.Framework.Core.Pipeline.Core;
 
-namespace Intropy.Framework.Blocks.BulkLoader;
+namespace Intropy.Framework.Blocks.Shared.Batching;
 
 /// <summary>
 /// The spans of a batch step, such as a batch lookup or a batch send. The step is one call for many
@@ -22,15 +22,19 @@ internal static class BatchStepTracing
     private const string SucceededCount = "intropy.batch.succeeded_count";
     private const string FailedCount = "intropy.batch.failed_count";
 
-    /// <summary>Starts the span of the call, the root of its own trace, linked to the span of every
-    /// message it carries.</summary>
+    /// <summary>Starts the span of the call, linked to the span of every message it carries: the
+    /// root of its own trace, or a child of <paramref name="parent"/> when the messages share one —
+    /// the items of one file, say.</summary>
     /// <param name="stepName">The batch step's name.</param>
     /// <param name="messages">The span of each message sent; a null one is not linked.</param>
     /// <param name="start">When the call starts.</param>
-    internal static Activity? StartBatch(string stepName, IReadOnlyList<Activity?> messages, DateTimeOffset start)
+    /// <param name="parent">The span to start the call under; <see langword="default"/> starts a
+    /// trace of its own.</param>
+    internal static Activity? StartBatch(string stepName, IReadOnlyList<Activity?> messages, DateTimeOffset start,
+        ActivityContext parent = default)
     {
-        // Clear the current span so the call starts a trace of its own rather than joining a
-        // message's. The change is local to the caller's async flow.
+        // Clear the current span so the call does not join a message's trace. The change is local
+        // to the caller's async flow.
         Activity.Current = null;
 
         var tags = new TagList
@@ -40,7 +44,7 @@ internal static class BatchStepTracing
         };
         var links = messages.OfType<Activity>().Select(m => Link(m.Context, MessageLink)).ToList();
         return ActivitySourceProvider.ActivitySource.StartActivity($"Step.{stepName}", ActivityKind.Internal,
-            parentContext: default, tags, links, start);
+            parentContext: parent, tags, links, start);
     }
 
     /// <summary>Ends the span of the call at <paramref name="end"/>, with how many of its messages

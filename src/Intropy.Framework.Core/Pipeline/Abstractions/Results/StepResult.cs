@@ -78,7 +78,9 @@ public abstract record StepResult<T>
     /// <para>
     /// It governs redelivery, so it has no effect on an item swept from a source port: a sweep has
     /// no redelivery budget to spend and no dead-letter queue to end in, so a routed incident is
-    /// always the terminal handling of a source file.
+    /// always the terminal handling of a source file. The exception is one item of a file an
+    /// extractor splits into items: a business failure to be tried again keeps the whole file for
+    /// the next run.
     /// </para></param>
     public sealed record BusinessFailure(BusinessIncidentData Value, bool Retriable = true) : StepResult<T>;
 

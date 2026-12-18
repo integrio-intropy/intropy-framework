@@ -145,6 +145,7 @@ internal abstract class PortPipelineSweep<TPipeline, TResult, TCtx>(
         var metadata = new Dictionary<string, string>(item.Metadata, StringComparer.Ordinal)
         {
             [SourceContextKeys.SourcePort] = item.Port,
+            [SourceContextKeys.SourceItem] = item.Id,
             [SourceContextKeys.ReceivedAt] = time.GetUtcNow().ToString("O"),
         };
         return ContextCreation.Create(contextFactory, metadata, isRetry: false, ComponentName, item.Id);

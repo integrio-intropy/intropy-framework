@@ -170,20 +170,21 @@ cancelled).
 When the host completes a unit of work, it writes one `Item.Settled` span. The name is the same whatever the component is or how it's configured (archive, incident routing), so a monitoring tool's completion rule can wait for `Item.Settled` instead of a component-specific span such as `Step.Send`. A unit is one of these:
 
 - a consumed message
-- a swept file or polled row
+- a swept file, polled row or message (from a Service Bus source port)
 - a gateway request
 
-The span is written by the same rule that completes the unit. A unit gets no completion span if it isn't completed: left for redelivery, left for the next run, interrupted, or answered `503`. It stays open until a completion rule times out.
+A kind of source written outside the framework names its kind by overriding `SweptItem.Kind`, else it is `item`, and its delivery attempt by overriding `SweptItem.Attempt`. The span is written by the same rule that completes the unit. A unit gets no completion span if it isn't completed: left for redelivery, left for the next run, interrupted, or answered `503`. It stays open until a completion rule times out.
 
 | Unit (`intropy.item.kind`) | Completed when | `intropy.item.outcome` |
 |---|---|---|
 | `message` | acknowledged (`SUCCESS`) | `completed`; `rejected` when a business incident was routed for it; `duplicate`; `cancelled`; `unrouted` when the loader drops unrouted messages |
 | `file`, `row` | completed in its source (deleted, archived, cursor committed) | `completed`, `rejected`, `duplicate` or `cancelled` |
+| `message` (swept) | completed in its source (a Service Bus message completed) | `completed`, `rejected`, `duplicate` or `cancelled` |
 | `request` | answered for good | `completed` (`202`), `duplicate` (`200`), `cancelled` (`200`), or `rejected` (`422`, or `413` for a body over the limit) |
 
 - **Parent:** the span is a child of the unit's own root span: the consumer `process {topic}` span, the swept item's `process {port}` span, or the gateway request's span. That root span always exists, even for an unrouted message, which has no pipeline span.
 - **Status:** always `Ok`. A business rejection is completed, because it is acknowledged and routed to the incident service, and business incidents stay out of error alerting.
-- **Attempt:** a message's completion span also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. It is the message's `retrycount` extension plus one.
+- **Attempt:** a message's completion span also carries `intropy.item.attempt`, the delivery attempt that completed it, counted from 1. For a consumed message it is the message's `retrycount` extension plus one; for a swept message, the delivery count its source reports (a Service Bus message's). A kind of source written outside the framework reports it by overriding `SweptItem.Attempt`. Files and rows have none.
 - **Cancelled results:** a pipeline that ends `Cancelled` is completed, and its outcome says which step stopped it. `duplicate` is the idempotency check and nothing else. `cancelled` is any other step that stopped the item on purpose, without a business incident.
 - **Cancel reason:** a step can say why it cancelled: `new BusinessStepResult<T>.Cancelled("test order")`. The host puts the reason in `intropy.cancel_reason`, on the completion span and on the unit's root span, so a monitoring tool can show and search it. The attribute is absent when the step gave no reason. Keep the reason short and free of payload data. It is not a metric attribute.
 
@@ -193,7 +194,7 @@ An extractor and the loaders that consume its events share a trace, because the 
 
 A Bulk Loader processes many messages in one batch, but traces each message the way a
 single-message Loader would: in its producer's trace. Each batch step — a batch lookup
-(`Step.BulkExtract`) or the batch send (`Step.BulkSend`), each one call that carries them all — is
+(`Step.BatchExtract`) or the batch send (`Step.BatchSend`), each one call that carries them all — is
 traced once in a trace of its own, and the two are linked both ways.
 
 ```
@@ -201,22 +202,22 @@ message trace (one per message, continuing its producer's trace)
 └─ process {topic}                     Consumer; outcome and route, as for a single message
    └─ Pipeline.{pipeline}              one per message, open from its first step to its last
       ├─ Step.Deserialize
-      ├─ Step.BulkExtract              the batch call's start and end, this message's verdict,
+      ├─ Step.BatchExtract             the batch call's start and end, this message's verdict,
       │                                linked to the batch call (intropy.link.kind = batch)
       ├─ Step.Validate … Step.Transform
-      ├─ Step.BulkSend                 likewise, for the batch send
+      ├─ Step.BatchSend                likewise, for the batch send
       ├─ Step.IdempotencyRecord, Step.Send (receipt)
       └─ Finalizer.RouteBusinessIncidents
 
 batch step trace (one per batch step, per batch)
-└─ Step.BulkExtract / Step.BulkSend    root; messaging.batch.message_count,
+└─ Step.BatchExtract / Step.BatchSend  root; messaging.batch.message_count,
    │                                   intropy.batch.succeeded_count, intropy.batch.failed_count;
    │                                   linked to each message's pipeline span (intropy.link.kind = message)
    └─ the external call (HttpClient or gRPC client spans)
 ```
 
-A pipeline without batch extractors has no `Step.BulkExtract` spans, and one with a per-message
-sender has a `Step.Send` per message instead of `Step.BulkSend`. A message that fails before a batch
+A pipeline without batch extractors has no `Step.BatchExtract` spans, and one with a per-message
+sender has a `Step.Send` per message instead of `Step.BatchSend`. A message that fails before a batch
 step — invalid, a duplicate, rejected by the lookup — has no span for it and is not linked from its
 trace. A message that cannot be prepared at all, such as one with a claim pointer that cannot be
 resolved, has only its `process` span, with `Error` status.

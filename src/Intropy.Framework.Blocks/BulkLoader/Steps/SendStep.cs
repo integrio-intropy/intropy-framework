@@ -1,4 +1,5 @@
 using Intropy.Framework.Blocks.Shared;
+using Intropy.Framework.Blocks.Shared.Steps;
 using Intropy.Framework.Core.Pipeline.Abstractions.Steps;
 
 namespace Intropy.Framework.Blocks.BulkLoader.Steps;

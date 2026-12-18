@@ -16,10 +16,14 @@ internal static class MessagingTelemetry
     /// <summary>Starts the producer span for publishing one message.</summary>
     /// <param name="destination">The destination, such as the topic; <see langword="null"/> when unknown.</param>
     /// <param name="system">The messaging system (<c>messaging.system</c>); <see langword="null"/> when unknown.</param>
-    internal static Activity? StartSendActivity(string? destination, string? system)
+    /// <param name="links">The spans of the messages a batch publishes, linked from this one; the
+    /// span is still a child of the current one.</param>
+    internal static Activity? StartSendActivity(string? destination, string? system,
+        IEnumerable<ActivityLink>? links = null)
     {
         var activity = ActivitySourceProvider.ActivitySource.StartActivity(
-            destination is null ? "send" : $"send {destination}", ActivityKind.Producer);
+            destination is null ? "send" : $"send {destination}", ActivityKind.Producer,
+            parentContext: default, links: links);
         if (activity is null)
             return null;
 

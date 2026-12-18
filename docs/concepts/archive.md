@@ -82,7 +82,8 @@ The payload is copied unchanged, as bytes: whatever its encoding, the copy is wh
 - **Date** — when the item was received (`received_at`), else the event's time, else now: the first two
   are stable across redeliveries.
 - **Item id** — the message id of a Transactional Integration's queued message, the CloudEvent id of a
-  loader's event, the file name of a swept file. A character a key cannot hold becomes `_`
+  loader's event, the file name of a swept file, else the source item of any other swept item (a
+  Service Bus message's id, a polled read). A character a key cannot hold becomes `_`
   (`order 42.xml` → `order_42.xml`).
 - **Trace id** — the trace the copy was written in, so a copy found in the store leads back to its
   trace. Left off without a trace.

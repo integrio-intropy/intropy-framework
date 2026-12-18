@@ -523,6 +523,168 @@ Each route's pipeline is built for one port at a time, and that port changes two
 The pipelines are named `{component}.Process.{route}`, where the route is its ports, for example
 `orders-extractor.Process.orders-se+orders-no`; an `OnAny` route keeps `{component}.Process`.
 
+## Debatching a file
+
+Some files hold many independent items: a batch of orders, an interchange of many messages. A
+**debatching route** splits each file into its items and publishes one CloudEvent per item, so each
+item is validated, deduplicated, published and, if it fails, raised as an incident on its own.
+Declare it with `OnBatch` (or `OnAnyBatch` for every port) instead of `On`:
+
+```csharp
+builder.Services.AddExtractor<OrderContext>(
+    sources => sources.Port("orders-in").Port("invoices-in"),
+    routes => routes
+        .OnBatch<OrderBatch, Order, OrderPublished>(["orders-in"], (builder, sp) => builder
+            .WithDeserializer<OrderBatchDeserializer>()
+            .Debatch((batch, context) => batch.Orders.Select(order =>
+                new DebatchedItem<Order>(order, Key: order.Number)))
+            .WithBatchExtractor<CustomerLookup>()      // one lookup for every order in the file
+            .WithValidator<OrderValidator>()
+            .WithIdempotency((order, _) => order.Number, (order, _) => order.ChangedAt)
+            .WithTransformer<OrderTransformer>()
+            .WithSerializer(new CloudEventSerializeStep<OrderPublished, OrderContext>(
+                o => o.Number, o => o.ChangedAt))
+            .WithDaprBulkPublisher("pubsub", "orders", new Uri("urn:example:orders"), "example.order")
+            .WithBusinessIncidents(c => c.Metadata[DebatchContextKeys.ItemKey], _ => "orders")
+            .WithParallelism(4))
+        .On<InvoiceFile, Invoice>(["invoices-in"], (builder, sp) => builder /* one event per file */)),
+    (metadata, isRetry) => new OrderContext(metadata, isRetry));
+```
+
+`OnBatch<TBatch, TItem, TOutput>` is typed on the whole file (`TBatch`, what the deserializer
+produces), one item (`TItem`), and an item's published payload (`TOutput`). The port rules are those
+of `On`, and the two kinds of route can be mixed for different ports. Outside hosting, build one with
+`DebatchingExtractorBuilder<TBatch, TItem, TOutput, TCtx>.Create(name, services, contextFactory)` and
+run it with `Execute(bytes, context)`.
+
+### The steps
+
+| Runs | Step | Builder method |
+|---|---|---|
+| Per file | Archive on receipt (optional) | configuration |
+| Per file | Deserialize the file | `WithDeserializer` |
+| Per file | Split into items | `Debatch` |
+| Per item | Extract (optional) | `WithExtractor` per item, `WithBatchExtractor` once for all items |
+| Per item | Validate | `WithValidator` |
+| Per item | Idempotency check (optional) | `WithIdempotency` |
+| Per item | Transform, Serialize | `WithTransformer`, `WithSerializer` |
+| Per item | Send | `WithSender`, `WithDaprTopicPublisher`, … per item; `WithDaprBulkPublisher` or `WithBatchSender` once for all items |
+| Per item | Idempotency record, archive incident, route incidents | as for any extractor |
+
+Per-item and batch extractors can be mixed and run in the order they are added. A pipeline has one
+sender, per item or batch: the last one configured wins. A batch step is called once with the items
+still succeeding, and its verdict for each item is that item's own. Use
+`TechnicalBatchExtractStep` for a call to a service you run, so an outage keeps the file without
+raising an incident for every item.
+
+### Publishing a file's events in bulk
+
+A large file published one event at a time makes one call to the sidecar per item.
+`WithDaprBulkPublisher(pubSubName, topicName, source, type)` publishes a file's events in bulk calls
+instead, with the same arguments as `WithDaprTopicPublisher`. Each event is the same structured
+CloudEvent a per-item publisher sends: its id, time, data and extensions are kept, and the source and
+fallback type are completed the same way.
+
+- **Calls.** The events go out in file order, in as few calls as fit within `maxBulkBytes` (an
+  optional argument, 128 KiB by default). Each event counts its encoded size plus 512 bytes for the
+  fields the broker adds. The limit is also passed to the component as `maxBulkPubBytes`. Keep it
+  within the broker's batch size: Azure Service Bus sends a call as one batch, which fails as a whole
+  when it is too large. An event too large for any call fails on its own, technically; turn on the
+  claim check for large items.
+- **Order.** Service Bus keeps a call's order. A component without bulk publish of its own, such as
+  RabbitMQ, has the sidecar publish a call's entries separately, up to 100 at a time, so their order
+  is not kept, even with `WithParallelism(1)`. The broker still gets one publish per event; what
+  bulk saves is the calls from the app to the sidecar.
+- **Failures.** A call that fails, such as one with an unreachable sidecar, fails every item in it
+  technically, and the calls after it still go out. The file is kept. The sidecar fails the whole
+  call whenever any of its entries failed (Dapr 1.19), so on RabbitMQ some of a failed call's
+  events may already be on the topic. The next run publishes them again under the same ids, even
+  with `WithIdempotency`, since their items were not done: a consumer that keys on the event id
+  tells them apart. A sidecar without bulk publish fails every call. The Dapr SDK uses the stable
+  bulk publish API when the sidecar has it and the alpha one otherwise.
+- **Traces.** The entries are published raw (Dapr's `rawPayload` metadata), so each keeps its own
+  item's trace context. Without it the sidecar gives each entry a trace context of its own under the
+  bulk call, and no consumer would continue its item's trace. A raw entry reaches the broker as the
+  framework encoded it, without the `pubsubname`, `topic`, `traceid` and `tracestate` attributes the
+  sidecar adds to a single publish; a Dapr subscriber still reads it as a CloudEvent.
+
+For another kind of batch sender, derive from `CloudEventBatchSendStep<TCtx>` and pass it to
+`WithBatchSender`. A failed call is then technical, and overriding `EnvelopeDefaults` with the
+source and type it stamps makes it work with the claim check.
+
+`Debatch` takes the file and its context and returns the items in file order, each a
+`DebatchedItem<TItem>(Value, Key, Metadata)`. The key names the item for a person (a message
+reference, an order number); the metadata is added to the item's context. A problem that belongs to
+one item, such as a segment that does not parse, belongs on the item itself (an errors list on
+`TItem`), so the validator fails that item and the rest go on. An exception from `Debatch`, or a
+deserializer failure, is one incident for the whole file, as in a single-event extractor.
+
+### Each item's context
+
+Each item runs in a context of its own, made by the component's context factory from a copy of the
+file's metadata (file name, source port, received time), the item's metadata over it, and:
+
+| Key | Value |
+|---|---|
+| `debatch_item_index` | The item's position in the file, from 0 |
+| `debatch_item_key` | The item's key, when it has one |
+| `debatch_item_count` | How many items the file has |
+| `debatch_event_id` | The id the item's event is published with |
+
+Idempotency, incidents and every step see the item's context. An item's incident also carries
+its index, key and the item count, so it says which part of the file it is about.
+
+### What happens to the file
+
+The items' results fold into the file's one result, which decides what the sweep does with it:
+
+| Items | The file is | `intropy.sweep.outcome` |
+|---|---|---|
+| Any item aborted (the run was interrupted) | kept | `interrupted` |
+| Any item not done: a technical failure, or a business failure that is to be tried again | kept | `failed` |
+| Every item done, some raised incidents | completed | `rejected` |
+| Every item a duplicate | completed | `duplicate` |
+| Otherwise, including a file with no items | completed | `completed` |
+
+An item is done when it was published, was a duplicate, or raised an incident that is not to be
+tried again. A file with no items is completed with a warning.
+
+A kept file is run again in full on the next run. Its items are published again with **the same
+event ids** they had the first time, so a consumer that keys on the CloudEvent id can tell a
+republished item from a new one; with idempotency configured, the items already published are
+duplicates instead. The id is derived from the component, the port, the file's name and content, and
+the item's position, so a file with other content or another name gets other ids, and a source that
+delivers the same file twice publishes its items twice. To derive the id from a business key
+instead, so the same order has the same id in any file, use `.WithEventId((order, _) => order.Number)`.
+
+!!! note "Incidents on a retried file"
+    An item's business failure that is to be tried again (`Retriable = true`, the default for an
+    exception in a business step) raises its incident and keeps the file, so it raises it again on
+    every run until the item succeeds. Return a failure with `Retriable: false` for a verdict on the
+    data, and use a technical step for a dependency that can be down.
+
+### Ordering, archive and traces
+
+- **Ordering.** Items are processed in parallel up to `WithParallelism` (1 by default), and a batch
+  step always gets them in file order. At 1, items are also published in file order, but an item
+  that fails does not stop the items after it. The bulk publisher keeps file order only on a
+  component that publishes a call as one batch (see [Publishing a file's events in bulk](#publishing-a-files-events-in-bulk)).
+- **Archive.** The file is archived once, whatever the number of items: on receipt, or by the first
+  item that raises an incident. Every item's incident names the same copy.
+- **Claim check.** Each item's payload is claim-checked as in any extractor: inside a per-item
+  sender, or as its own `ClaimCheck` step before a batch sender's call, so the batch carries
+  pointers instead of the large payloads. A batch sender must declare its envelope for that
+  (`CloudEventBatchSendStep.EnvelopeDefaults`; the bulk publisher does). A route with a batch
+  sender that declares none, in a component whose claim check is on, fails when its pipeline is
+  built, before any file is listed.
+- **Traces.** The file has one pipeline span (`Pipeline.{component}.Process.{route}`), with the item
+  count and how many were published. Each item has its own span under it
+  (`Pipeline.{component}.Process.{route}.Item`), and each batch step's call is one span under the
+  file's, linked to every item it carried. An event sent by a batch sender carries its own item's
+  trace context, so each consumer continues the trace of the item it handles. Each of the bulk
+  publisher's calls is a `send {topic}` span linked to the items it carries, with
+  `messaging.batch.message_count` and `intropy.batch.failed_count`.
+
 ## Related
 
 - [Transactional Integration](transactional-integration.md) — the two-pipeline alternative
