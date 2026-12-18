@@ -63,6 +63,28 @@ public class JobTriggersTests
     }
 
     [Fact]
+    public async Task TryStart_SkipsATrigger_UntilTheTriggersAreOpened()
+    {
+        using var metrics = new MetricCapture();
+        var job = $"closed-{Guid.NewGuid()}";
+        var runs = 0;
+        await using var triggers = Closed(("trigger", job, _ =>
+        {
+            Interlocked.Increment(ref runs);
+            return Task.CompletedTask;
+        }));
+
+        Assert.Equal(TriggerResult.Skipped, triggers.TryStart("trigger"));
+        triggers.Open();
+        Assert.Equal(TriggerResult.Started, triggers.TryStart("trigger"));
+        await WaitUntilAsync(() => Volatile.Read(ref runs) == 1);
+
+        var skipped = Assert.Single(metrics.Of("intropy.job.triggers", "intropy.job.name", job),
+            m => Equals(m.Tags["intropy.job.trigger.result"], "skipped"));
+        Assert.Equal(1, skipped.Value);
+    }
+
+    [Fact]
     public async Task TryStart_ReportsABindingThatTriggersNoJob()
     {
         await using var triggers = Triggers(("orders-trigger", "orders", _ => Task.CompletedTask));
@@ -100,7 +122,14 @@ public class JobTriggersTests
         await WaitUntilAsync(() => Volatile.Read(ref attempts) == 2);
     }
 
-    private static JobTriggers Triggers(params (string Binding, string Job, Func<CancellationToken, Task> Run)[] jobs) =>
+    private static JobTriggers Triggers(params (string Binding, string Job, Func<CancellationToken, Task> Run)[] jobs)
+    {
+        var triggers = Closed(jobs);
+        triggers.Open();
+        return triggers;
+    }
+
+    private static JobTriggers Closed(params (string Binding, string Job, Func<CancellationToken, Task> Run)[] jobs) =>
         new(jobs.Select(j => new JobTrigger(j.Binding, j.Job, (_, ct) => j.Run(ct))), NullLogger.Instance);
 
     private static async Task WaitUntilAsync(Func<bool> condition)

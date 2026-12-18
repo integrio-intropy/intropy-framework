@@ -18,7 +18,8 @@ internal enum TriggerResult
     /// <summary>A run of the trigger's job started.</summary>
     Started,
 
-    /// <summary>The trigger's job was already running, or the host is stopping: no run started.</summary>
+    /// <summary>The triggers are not open yet, the trigger's job was already running, or the host is
+    /// stopping: no run started.</summary>
     Skipped,
 
     /// <summary>No job is triggered by that binding.</summary>
@@ -31,12 +32,17 @@ internal enum TriggerResult
 /// without waiting for the run. Runs of one job never overlap: a trigger that arrives while its
 /// job is running is skipped.
 /// </summary>
+/// <remarks>
+/// The triggers start closed: a trigger is skipped until <see cref="Open"/> is called, once the
+/// jobs are known to be composable. The callback that delivers triggers may start listening first.
+/// </remarks>
 internal sealed class JobTriggers : IAsyncDisposable
 {
     private readonly Dictionary<string, Entry> _triggers;
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _lock = new();
     private readonly ILogger _logger;
+    private bool _open;
     private bool _stopped;
 
     /// <summary>Creates the trigger table.</summary>
@@ -51,6 +57,13 @@ internal sealed class JobTriggers : IAsyncDisposable
     /// <summary>The names of the input bindings that trigger a job.</summary>
     internal IReadOnlyCollection<string> BindingNames => _triggers.Keys;
 
+    /// <summary>Starts accepting triggers.</summary>
+    internal void Open()
+    {
+        lock (_lock)
+            _open = true;
+    }
+
     /// <summary>Starts a run of the job <paramref name="bindingName"/> triggers, unless it is
     /// already running or the host is stopping.</summary>
     /// <param name="bindingName">The input binding the trigger came from.</param>
@@ -63,6 +76,14 @@ internal sealed class JobTriggers : IAsyncDisposable
 
         lock (_lock)
         {
+            if (!_open)
+            {
+                _logger.LogInformation("Trigger {Binding} skipped: job {JobName} is not ready yet",
+                    bindingName, entry.Trigger.JobName);
+                HostingMetrics.RecordJobTrigger(entry.Trigger.JobName, started: false);
+                return TriggerResult.Skipped;
+            }
+
             if (_stopped)
             {
                 _logger.LogInformation("Trigger {Binding} skipped: the host is stopping", bindingName);

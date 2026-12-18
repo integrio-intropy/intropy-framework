@@ -11,7 +11,7 @@ namespace Intropy.Framework.Hosting.Jobs;
 /// </summary>
 /// <remarks>
 /// On start the job is resolved once, so a job that cannot be composed stops the host before the
-/// first trigger. No sidecar wait is needed: a trigger comes from the sidecar. On stop, the service
+/// first trigger; only then are the triggers opened. No sidecar wait is needed: a trigger comes from the sidecar. On stop, the service
 /// stops accepting triggers, and cancels and awaits the run in progress.
 /// </remarks>
 internal sealed class TriggeredJobService(
@@ -33,14 +33,16 @@ internal sealed class TriggeredJobService(
             "Job {JobName} runs each time input binding {Binding} triggers it; SidecarTimeout, SidecarShutdown and SidecarShutdownTimeout do not apply",
             options.JobName, options.TriggerBinding);
 
-        if (!servesCallback)
-            return;
+        if (servesCallback)
+        {
+            _server = new MessageCallbackServer(consumer: null, bulkConsumer: null, options.CallbackPort,
+                loggerFactory, triggers);
+            var port = await _server.StartAsync(cancellationToken);
+            _logger.LogInformation("Serving the Dapr app callback on port {Port} for the triggers of job {JobName}",
+                port, options.JobName);
+        }
 
-        _server = new MessageCallbackServer(consumer: null, bulkConsumer: null, options.CallbackPort, loggerFactory,
-            triggers);
-        var port = await _server.StartAsync(cancellationToken);
-        _logger.LogInformation("Serving the Dapr app callback on port {Port} for the triggers of job {JobName}",
-            port, options.JobName);
+        triggers.Open();
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

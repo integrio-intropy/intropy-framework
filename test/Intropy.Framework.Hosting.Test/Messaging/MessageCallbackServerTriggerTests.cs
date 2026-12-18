@@ -87,6 +87,7 @@ public sealed class MessageCallbackServerTriggerTests
                 _ran.TrySetResult();
                 await _release.Task.WaitAsync(ct);
             })], NullLogger.Instance);
+            _triggers.Open();
             _server = new MessageCallbackServer(consumer: null, bulkConsumer: null, port, NullLoggerFactory.Instance,
                 _triggers);
             Client = new AppCallbackClient(port);
