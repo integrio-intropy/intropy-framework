@@ -56,7 +56,7 @@ builder.Services.AddSendPipeline<Order, Invoice, Context>("order-to-invoice",
             sp.GetRequiredService<IBusinessIncidentServiceClient>(),
             ctx => ctx.Metadata["message_id"]));
 
-return await app.RunToCompletionAsync();
+return await app.RunComponentAsync();
 ```
 
 See the [Getting Started guide](docs/getting-started.md) for the full walkthrough.

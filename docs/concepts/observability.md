@@ -111,13 +111,13 @@ The framework uses a separate `ActivitySource` for each package, versioned with 
 | `Intropy.Framework.Core` | Pipelines and steps |
 | `Intropy.Framework.Blocks` | Block-level operations |
 | `Intropy.Framework.Adapters` | File adapter operations, named `{operation} {binding}` (see [File Adapters](../adapters/file-adapters.md#tracing)) |
-| `Intropy.Framework.Hosting` | Run-to-completion jobs, one trace per swept file, and consumed messages |
+| `Intropy.Framework.Hosting` | Job runs, one trace per swept file, and consumed messages |
 
 ### Collecting the telemetry
 
 Configure OpenTelemetry in the component with
 [Intropy.Telemetry](https://github.com/integrio-intropy/intropy-telemetry): `Intropy.Telemetry.ConsoleApp`
-for a run-to-completion job, `Intropy.Telemetry.AspNetCore` for a component that serves HTTP. It
+for a job or a loader, `Intropy.Telemetry.AspNetCore` for a component that serves HTTP. It
 already listens to `Intropy.*`, which covers every framework source, in both its `Open` and `Strict`
 modes. It does not subscribe to any meters, so add the framework's:
 
@@ -159,9 +159,8 @@ context travels with the message. An Extractor's `WithDaprTopicPublisher` publis
 span (kind `Consumer`) that continues it. When a message carries no trace context, its consumer
 span starts a new trace instead. Both carry `messaging.system`, `messaging.destination.name`,
 `messaging.operation.type` and `messaging.message.id`. A failure sets `error.type` and `Error`
-status. Each consumer span links to the job span of the run that consumed it. The job span is
-tagged with the run's message counts: `intropy.messages.processed`, `intropy.messages.failed` (left
-for redelivery) and `intropy.messages.skipped` (duplicates).
+status. The send side consumes for as long as the host runs, so a message belongs to no run: its
+outcome is on its own span and on `messaging.client.consumed.messages`, not on a job span.
 
 ### Completion span
 
@@ -238,8 +237,9 @@ The `Intropy.Framework.Hosting` meter reports what scheduled jobs are usually al
 
 | Instrument | Type | Unit | Tags |
 |------------|------|------|------|
-| `intropy.job.runs` | Counter | `{run}` | `intropy.job.name`, `process.exit.code` |
-| `intropy.job.duration` | Histogram | `s` | `intropy.job.name`, `process.exit.code` |
+| `intropy.job.runs` | Counter | `{run}` | `intropy.job.name`, `intropy.job.outcome` |
+| `intropy.job.duration` | Histogram | `s` | `intropy.job.name`, `intropy.job.outcome` |
+| `intropy.job.triggers` | Counter | `{trigger}` | `intropy.job.name`, `intropy.job.trigger.result` (`started`, `skipped`) |
 | `intropy.sweep.items` | Counter | `{item}` | `intropy.component.name`, `intropy.source.port`, `intropy.sweep.outcome` |
 | `intropy.sweep.reads` | Counter | `{read}` | `intropy.component.name`, `intropy.source.port`, `intropy.sweep.read.result` (`pages`, `empty`, `not_ready`) |
 | `messaging.client.consumed.messages` | Counter | `{message}` | `messaging.system`, `messaging.operation.name`, `messaging.destination.name`, `intropy.component.name`, `intropy.message.outcome`, `error.type` |
@@ -269,37 +269,36 @@ When a component routes its messages, the span and both messaging metrics also c
 ports, for example `orders-se+orders-no`). A component with several source
 ports sweeps them one after another in one run, so `intropy.source.port` on
 `intropy.sweep.items` tells the ports apart. An extractor's routes show in `pipeline.name`
-(`{component}.Process.{route}`, for example `orders-extractor.Process.orders-se+orders-no`). A run that never started, because the sidecar didn't come up,
-is counted with exit code `2`. Job durations use buckets from 1 second to 1 hour. Message
-durations use the buckets that the messaging conventions advise.
+(`{component}.Process.{route}`, for example `orders-extractor.Process.orders-se+orders-no`).
 
-### Run-to-completion jobs
+A job run's `intropy.job.outcome` is `completed`, `failed`, `unavailable` or `interrupted`, the same
+words as the run's span (see [Run outcomes](https://github.com/integrio-intropy/intropy-framework/blob/main/src/Intropy.Framework.Hosting/README.md#run-outcomes) in the Hosting README). A run completes even when some
+of its items failed: those are counted on `intropy.sweep.items` and the messaging metrics. A run
+that never started, because the sidecar didn't come up, is counted as `unavailable` and has no
+duration. `intropy.job.duration` covers the run itself, not the sidecar wait and shutdown; its
+buckets go from 1 second to 1 hour. `intropy.job.triggers` counts the triggers of a job run on
+triggers: `skipped` when the job was still running. Message durations use the buckets that the
+messaging conventions advise.
 
-A job's process exits as soon as the job ends. Telemetry that is still buffered in the
-exporter when the process exits is lost. The job's own span is always in the last batch, and
-metrics are exported only periodically (every 60 seconds by default), so a short job exports none
-unless it flushes on exit. Run
-the job with `RunToCompletionAsync()` on the host: it starts the host (the OpenTelemetry hosting
-integration creates its providers in a hosted service) and disposes it afterwards, which flushes
-the exporters.
+!!! danger "Migrating: job metrics"
+    `intropy.job.runs` and `intropy.job.duration` were tagged `process.exit.code`; they now carry
+    `intropy.job.outcome`, and a run with failed items is `completed`. Relabel dashboards and move
+    alerts on failed items to `intropy.sweep.items` and `messaging.client.consumed.messages`.
+
+### Flushing on exit
+
+A job run once exits as soon as the run ends. Telemetry that is still buffered in the exporter
+when the process exits is lost. The job's own span is always in the last batch, and metrics are
+exported only periodically (every 60 seconds by default), so a short job exports none unless it
+flushes on exit. Run the component with `RunComponentAsync()` on the host: it starts the host (the
+OpenTelemetry hosting integration creates its providers in a hosted service) and disposes it
+afterwards, which flushes the exporters.
 
 ```csharp
-return await app.RunToCompletionAsync();
+return await app.RunComponentAsync();
 ```
 
-If you build a bare `ServiceProvider` instead of a host, nothing starts or disposes the providers
-for you. With Intropy.Telemetry, wrap the run in its `OpenTelemetryScope`. It creates the providers
-and flushes them when it is disposed:
-
-```csharp
-await using var provider = services.BuildServiceProvider();
-int exitCode;
-using (new OpenTelemetryScope(provider))
-    exitCode = await provider.GetRequiredService<JobRunner>().RunAsync(ct);
-return exitCode;
-```
-
-Without Intropy.Telemetry, dispose the tracer, meter and logger providers before returning.
+Without the OpenTelemetry hosting integration, dispose the tracer, meter and logger providers before returning.
 
 In Intropy.Telemetry's `Strict` mode, the Dapr gRPC and HttpClient client spans are dropped. The
 framework's own send and process spans still carry the trace context across the queue, so a file's

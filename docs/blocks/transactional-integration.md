@@ -45,19 +45,37 @@ no retry changes, and that message is acknowledged once its incident is routed. 
 
 ## Lifecycle
 
-The lifecycle is a run-to-completion job, hosted by the same `JobRunner` as the extractor:
+The integration has two halves with different lifetimes:
 
-1. Waits for the Dapr sidecar to be ready
-2. Starts the receive pipeline (publisher) and send pipeline (subscriber) concurrently
-3. The publisher sweeps the source (`FileSweep`): each file is read, published through the receive pipeline, and only then deleted or archived
-4. The subscriber subscribes to the Dapr topic, processes messages through the send pipeline
-5. After the publisher finishes and an idle timeout elapses — or the host cancels — the subscriber drains in-flight messages and shuts down
-6. The Dapr sidecar is shut down
+- **The send side** serves the Dapr app callback for as long as the host runs: the sidecar pushes
+  the integration's queue to it, and each message goes through the send pipeline.
+- **The job** does the receive side. Each run probes the internal queue, then sweeps the source
+  (`FileSweep`): each file is read, published through the receive pipeline, and only then deleted
+  or archived.
+
+The deployment decides how the job runs, with `INTROPY_JOB_MODE` (see
+[Run modes](https://github.com/integrio-intropy/intropy-framework/blob/main/src/Intropy.Framework.Hosting/README.md#run-modes) in the Hosting README):
+
+- **Run once** (`once`, the default, as a Kubernetes CronJob): the host starts the send side, waits
+  for the Dapr sidecar, runs the job once, then drains the send side — it consumes until the queue
+  has been idle for `IdleTimeout` and gives messages in flight `PostIdleGracePeriod` — and shuts the
+  sidecar down.
+- **Run on triggers** (`triggered`, as a Kubernetes Deployment): the send side consumes all the
+  time, and each event of the job's input binding (by default `{component}-trigger`) runs the job.
+  The same callback serves the queue and the trigger.
 
 ```csharp
-// Starts the host, runs the job, then stops and disposes the host (flushing telemetry).
-return await app.RunToCompletionAsync(ct); // 0 success or host cancellation; 1 failure, files left in place, or messages left for redelivery; 2 sidecar unavailable or host failed to start
+// Starts the host, runs the component, then stops and disposes the host (flushing telemetry).
+return await app.RunComponentAsync(ct); // run once: 0 completed or cancelled; 1 the run failed; 2 sidecar or internal queue unavailable, or the host failed to start
 ```
+
+!!! danger "Migrating: the send side and the run summary"
+    The send side no longer runs inside the job: it lives as long as the host, and a run-once
+    process drains it after the run. A run's summary counts source files only, and a file or
+    message that failed no longer fails the run (exit 0): alert on `intropy.sweep.items` and
+    `messaging.client.consumed.messages` instead. The job span no longer carries
+    `intropy.messages.processed`, `.failed` and `.skipped`. `RunToCompletionAsync` is replaced by
+    `RunComponentAsync`.
 
 ## Configuration
 
@@ -88,11 +106,11 @@ builder.Services.AddTransactionalIntegration(opts =>
 |--------|-------------|
 | `DaprPubSubName` | Name of the Dapr pub/sub component |
 | `DaprTopicName` | Topic to publish/subscribe to |
-| `IdleTimeout` | Time of inactivity before the subscriber considers itself idle |
-| `PostIdleGracePeriod` | Time to wait after idle before shutting down |
+| `IdleTimeout` | Run once: how long the queue must be idle after the run before the send side stops. Does not apply when the job runs on triggers |
+| `PostIdleGracePeriod` | How long messages in flight get to finish when the send side stops |
 | `MaxMessageProcessingTime` | Maximum time a single message can take before timeout |
 
-The optional second delegate configures the shared `JobOptions`: `JobName`, `SidecarTimeout`, and `SidecarShutdownTimeout`.
+The optional second delegate configures the shared `JobOptions`: `JobName`, `TriggerBinding`, `SidecarTimeout`, and `SidecarShutdownTimeout`.
 
 Pipelines use the base `Context` by default. To use your own context type in both pipelines, pass a
 `ContextFactory<TCtx>`, the same factory shape extractors use:
@@ -113,7 +131,7 @@ The receive side needs no component code. The lifecycle sweeps the source with `
 `Intropy.Framework.Adapters`): it lists the keyed `IFileAdapter`, reads each file into a
 `SourceItem` (`Id` plus raw `byte[]` data), runs the receive pipeline in the file's own scope, and
 completes the file only after the pipeline succeeded. A file that cannot be read or published stays
-for the next run and fails the run (exit 1). Each file gets a fresh `Context` with the file name in
+for the next run; it is counted as failed but does not fail the run. Each file gets a fresh `Context` with the file name in
 its metadata under `SourceContextKeys.FileName` (`"file_name"`), the port it was swept from under
 `SourceContextKeys.SourcePort` (`"source_port"`), and when the sweep picked it up under
 `SourceContextKeys.ReceivedAt` (`"received_at"`, a UTC ISO 8601 round-trip timestamp, stamped
@@ -368,8 +386,8 @@ retry and redelivery of the same file:
 
 ### One integration or several?
 
-One integration with several ports runs on one schedule, in one process, and reports one exit
-code. That suits data that belongs to one business flow. Use separate integrations when the sources
+One integration with several ports runs on one schedule, in one process, and each run reports one
+outcome. That suits data that belongs to one business flow. Use separate integrations when the sources
 need their own schedules, scale independently, or have different owners.
 
 If you move a running single-port integration to sources and routes, drain its queue first.

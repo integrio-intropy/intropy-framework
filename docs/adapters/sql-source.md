@@ -120,7 +120,7 @@ tag. Later watermarks are stored with their tag, taken from the column.
 
 Registration validates the section immediately; unknown settings are rejected, and errors never
 include a value (the connection string is a secret). Scheduling, such as once a day at 01:50, is the
-CronJob's job, not the adapter's.
+deployment's job, not the adapter's: a CronJob, or the trigger of a job run on triggers.
 
 ### SQLite for local runs
 
