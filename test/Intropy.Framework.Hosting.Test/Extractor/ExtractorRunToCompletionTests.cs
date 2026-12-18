@@ -163,7 +163,7 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task Runner_EmptySourceFile_ResultsInExitOne()
+    public async Task Runner_EmptySourceFile_FailsTheItem_NotTheRun()
     {
         var (provider, fakes) = BuildRegistration();
         fakes.Files.AddFile("order-1.json", string.Empty);
@@ -171,15 +171,15 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An empty source file reads as string.Empty on every adapter and is a stuck file:
-        // the run fails with exit 1 and the file stays for the next run.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // An empty source file reads as string.Empty on every adapter and is a stuck file: it
+        // stays for the next run, and the run itself completes.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
         Assert.Empty(fakes.Topic.Events);
     }
 
     [Fact]
-    public async Task Runner_FileFailures_ResultInExitOne()
+    public async Task Runner_FileFailures_LeaveTheFiles_AndTheRunCompletes()
     {
         var (provider, fakes) = BuildRegistration();
         fakes.Files.AddFile("order-1.json", ValidInput);
@@ -188,12 +188,12 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
     }
 
     [Fact]
-    public async Task Runner_CancelledAfterRecordedFailures_ExitsOne()
+    public async Task Runner_CancelledAfterRecordedFailures_ExitsZero_AndPublishesNothing()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("broken.json", ValidInput);
@@ -211,13 +211,13 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync(cts.Token);
 
-        // Cancellation must not erase previously recorded failures.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // Host cancellation ends the run as interrupted; the failed files stay for the next run.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.Empty(fakes.Topic.Events);
     }
 
     [Fact]
-    public async Task Runner_UnexpectedCancellationWithoutHostRequest_CountsAsFailure_ExitsOne()
+    public async Task Runner_UnexpectedCancellationWithoutHostRequest_FailsTheItem()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("order-1.json", ValidInput);
@@ -233,9 +233,9 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An OperationCanceledException with no host cancellation must not become a
-        // successful run: the file failed.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // An OperationCanceledException with no host cancellation fails the file, which stays
+        // for the next run; it is not mistaken for host cancellation.
+        Assert.Equal(JobExitCodes.Success, exitCode);
         Assert.True(fakes.Files.Files.ContainsKey("order-1.json"));
     }
 
@@ -263,7 +263,7 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task Runner_ScopeCleanupCancellationAfterFailures_StillExitsOne()
+    public async Task Runner_ScopeCleanupCancellationAfterFailures_FailsTheItem_NotTheRun()
     {
         var fakes = new ExtractorSweepTestProcess.SweepFakes();
         fakes.Files.AddFile("broken.json", ValidInput);
@@ -283,8 +283,9 @@ public class ExtractorRunToCompletionTests
 
         var exitCode = await runner.RunAsync();
 
-        // An escaping cleanup OCE never hides the recorded failure: it maps to exit 1.
-        Assert.Equal(JobExitCodes.JobFailure, exitCode);
+        // The cleanup cancellation fails the item whose scope it came from, not the run.
+        Assert.Equal(JobExitCodes.Success, exitCode);
+        Assert.True(fakes.Files.Files.ContainsKey("broken.json"));
     }
 
     [Fact]

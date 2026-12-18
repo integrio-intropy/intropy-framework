@@ -76,8 +76,9 @@ public class JobRunnerTests
     }
 
     [Fact]
-    public async Task RunAsync_ShouldReturnJobFailure_WhenJobReportsFailedItems()
+    public async Task RunAsync_ShouldReturnSuccess_WhenJobReportsFailedItems()
     {
+        // Items that failed are left for the next run; the run itself completed.
         _job.ExecuteAsync(Arg.Any<CancellationToken>())
             .Returns(new RunSummary(Processed: 10, Failed: 1, Skipped: 0));
 
@@ -85,7 +86,7 @@ public class JobRunnerTests
 
         var result = await runner.RunAsync();
 
-        Assert.Equal(JobExitCodes.JobFailure, result);
+        Assert.Equal(JobExitCodes.Success, result);
     }
 
     [Fact]
@@ -273,16 +274,16 @@ public class JobRunnerTests
     }
 
     [Fact]
-    public async Task RunAsync_MarksTheJobSpanAsAnError_WhenJobReportsFailedItems()
+    public async Task RunAsync_TagsTheJobSpanCompleted_WhenJobReportsFailedItems()
     {
-        // The exit code says the run failed; the trace must say so too.
         _job.ExecuteAsync(Arg.Any<CancellationToken>())
             .Returns(new RunSummary(Processed: 10, Failed: 2, Skipped: 0));
 
         var span = await CaptureJobSpanAsync(CreateRunner());
 
-        Assert.Equal(ActivityStatusCode.Error, span.Status);
-        Assert.Equal("2 item(s) failed", span.StatusDescription);
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
+        Assert.Equal("completed", span.GetTagItem("intropy.job.outcome"));
+        Assert.Equal(2, span.GetTagItem("intropy.job.failed"));
         Assert.False(string.IsNullOrEmpty(span.Source.Version));
     }
 
@@ -306,37 +307,62 @@ public class JobRunnerTests
         var span = await CaptureJobSpanAsync(CreateRunner());
 
         Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal("failed", span.GetTagItem("intropy.job.outcome"));
         var exception = Assert.Single(span.Events, e => e.Name == "exception");
         Assert.Contains(exception.Tags, t => t.Key == "exception.type" &&
             (string?)t.Value == typeof(InvalidOperationException).FullName);
     }
 
-    public static TheoryData<int, int> FailedItemsAndExitCodes => new()
+    public static TheoryData<Exception?, string> RunsAndOutcomes => new()
     {
-        { 0, JobExitCodes.Success },
-        { 3, JobExitCodes.JobFailure }
+        { null, "completed" },
+        { new InvalidOperationException("job failed"), "failed" },
+        { new InfrastructureUnavailableException("the internal queue delivered nothing"), "unavailable" },
     };
 
     [Theory]
-    [MemberData(nameof(FailedItemsAndExitCodes))]
-    public async Task RunAsync_RecordsTheRunAndItsDuration_ByExitCode(int failed, int exitCode)
+    [MemberData(nameof(RunsAndOutcomes))]
+    public async Task RunAsync_RecordsTheRunAndItsDuration_ByOutcome(Exception? thrown, string outcome)
     {
         using var metrics = new MetricCapture();
         _options.JobName = $"metrics-job-{Guid.NewGuid()}";
-        _job.ExecuteAsync(Arg.Any<CancellationToken>())
-            .Returns(new RunSummary(Processed: 1, Failed: failed, Skipped: 0));
+        if (thrown is null)
+            _job.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(new RunSummary(Processed: 1, Failed: 3, Skipped: 0));
+        else
+            _job.ExecuteAsync(Arg.Any<CancellationToken>()).ThrowsAsync(thrown);
 
         await CreateRunner().RunAsync();
 
         var run = Assert.Single(metrics.Of("intropy.job.runs", "intropy.job.name", _options.JobName));
         Assert.Equal(1, run.Value);
-        Assert.Equal(exitCode, run.Tags["process.exit.code"]);
+        Assert.Equal(outcome, run.Tags["intropy.job.outcome"]);
+        Assert.False(run.Tags.ContainsKey("process.exit.code"));
         var duration = Assert.Single(metrics.Of("intropy.job.duration", "intropy.job.name", _options.JobName));
+        Assert.Equal(outcome, duration.Tags["intropy.job.outcome"]);
         Assert.True(duration.Value >= 0);
     }
 
     [Fact]
-    public async Task RunAsync_RecordsTheRun_WhenTheSidecarNeverBecomesAvailable()
+    public async Task RunAsync_RecordsTheRunInterrupted_WhenTheHostCancelsTheJob()
+    {
+        using var metrics = new MetricCapture();
+        _options.JobName = $"metrics-job-{Guid.NewGuid()}";
+        using var cts = new CancellationTokenSource();
+        _job.ExecuteAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<RunSummary>>(async _ =>
+            {
+                await cts.CancelAsync();
+                throw new OperationCanceledException(cts.Token);
+            });
+
+        await CreateRunner().RunAsync(cts.Token);
+
+        var run = Assert.Single(metrics.Of("intropy.job.runs", "intropy.job.name", _options.JobName));
+        Assert.Equal("interrupted", run.Tags["intropy.job.outcome"]);
+    }
+
+    [Fact]
+    public async Task RunAsync_RecordsTheRunUnavailable_WithoutADuration_WhenTheSidecarNeverBecomesAvailable()
     {
         // The run that never started is the one most worth alerting on
         using var metrics = new MetricCapture();
@@ -347,7 +373,8 @@ public class JobRunnerTests
         await CreateRunner().RunAsync();
 
         var run = Assert.Single(metrics.Of("intropy.job.runs", "intropy.job.name", _options.JobName));
-        Assert.Equal(JobExitCodes.InfrastructureFailure, run.Tags["process.exit.code"]);
+        Assert.Equal("unavailable", run.Tags["intropy.job.outcome"]);
+        Assert.Empty(metrics.Of("intropy.job.duration", "intropy.job.name", _options.JobName));
     }
 
     /// <summary>Runs the job under a test-owned root span and returns the runner's job span in its
@@ -404,23 +431,19 @@ public class JobRunnerTests
         await _daprClient.Received(1).ShutdownSidecarAsync(Arg.Any<CancellationToken>());
     }
 
-    public static TheoryData<Exception?, int> FailedRuns => new()
+    public static TheoryData<Exception, int> FailedRuns => new()
     {
-        { null, JobExitCodes.JobFailure }, // failed items
         { new InvalidOperationException("job failed"), JobExitCodes.JobFailure },
         { new InfrastructureUnavailableException("the internal queue delivered nothing"), JobExitCodes.InfrastructureFailure },
     };
 
     [Theory]
     [MemberData(nameof(FailedRuns))]
-    public async Task RunAsync_OnSuccess_LeavesTheSidecarRunning_WhenTheRunFails(Exception? thrown, int exitCode)
+    public async Task RunAsync_OnSuccess_LeavesTheSidecarRunning_WhenTheRunFails(Exception thrown, int exitCode)
     {
         // Arrange: the app is restarted in the same pod and must find the sidecar there.
         _options.SidecarShutdown = SidecarShutdown.OnSuccess;
-        if (thrown is null)
-            _job.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(new RunSummary(Processed: 1, Failed: 1, Skipped: 0));
-        else
-            _job.ExecuteAsync(Arg.Any<CancellationToken>()).ThrowsAsync(thrown);
+        _job.ExecuteAsync(Arg.Any<CancellationToken>()).ThrowsAsync(thrown);
 
         // Act
         var result = await CreateRunner().RunAsync();
@@ -428,6 +451,16 @@ public class JobRunnerTests
         // Assert
         Assert.Equal(exitCode, result);
         await _daprClient.DidNotReceive().ShutdownSidecarAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RunAsync_OnSuccess_ShutsTheSidecarDown_WhenItemsFail()
+    {
+        _options.SidecarShutdown = SidecarShutdown.OnSuccess;
+        _job.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(new RunSummary(Processed: 1, Failed: 1, Skipped: 0));
+
+        Assert.Equal(JobExitCodes.Success, await CreateRunner().RunAsync());
+        await _daprClient.Received(1).ShutdownSidecarAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -443,7 +476,7 @@ public class JobRunnerTests
     public static TheoryData<int, int> RunsUnderNever => new()
     {
         { 0, JobExitCodes.Success },
-        { 1, JobExitCodes.JobFailure },
+        { 1, JobExitCodes.Success },
     };
 
     [Theory]

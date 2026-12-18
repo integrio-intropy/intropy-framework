@@ -46,18 +46,10 @@ public class JobRunner
     /// OperationCanceledException the host did not request is a job failure.
     /// </param>
     /// <returns>
-    /// 0 on success or host cancellation, 1 on job failure, 2 on infrastructure failure.
-    /// See <see cref="JobExitCodes"/>.
+    /// 0 when the run completed or the host cancelled it, 1 when the run failed, 2 when
+    /// infrastructure was unavailable. See <see cref="JobExitCodes"/>.
     /// </returns>
     public async Task<int> RunAsync(CancellationToken ct = default)
-    {
-        var start = Stopwatch.GetTimestamp();
-        var exitCode = await RunCoreAsync(ct);
-        HostingMetrics.RecordJobRun(_options.JobName, exitCode, Stopwatch.GetElapsedTime(start));
-        return exitCode;
-    }
-
-    private async Task<int> RunCoreAsync(CancellationToken ct)
     {
         try
         {
@@ -66,28 +58,38 @@ public class JobRunner
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             _logger.LogInformation("Job {JobName} was cancelled before it started", _options.JobName);
+            HostingMetrics.RecordJobRun(_options.JobName, JobOutcome.Interrupted);
             return JobExitCodes.Success;
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Dapr sidecar did not become available within {Timeout} seconds",
                 _options.SidecarTimeout.TotalSeconds);
+            HostingMetrics.RecordJobRun(_options.JobName, JobOutcome.Unavailable);
             return JobExitCodes.InfrastructureFailure;
         }
 
-        var exitCode = JobExitCodes.JobFailure;
+        var outcome = JobOutcome.Failed;
         try
         {
-            exitCode = await ExecuteJobAsync(ct);
-            return exitCode;
+            outcome = await ExecuteJobAsync(ct);
+            return outcome.ToExitCode();
         }
         finally
         {
-            await ShutdownSidecarAsync(exitCode);
+            await ShutdownSidecarAsync(outcome);
         }
     }
 
-    private async Task<int> ExecuteJobAsync(CancellationToken ct)
+    private async Task<JobOutcome> ExecuteJobAsync(CancellationToken ct)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var outcome = await ExecuteTracedAsync(ct);
+        HostingMetrics.RecordJobRun(_options.JobName, outcome, Stopwatch.GetElapsedTime(start));
+        return outcome;
+    }
+
+    private async Task<JobOutcome> ExecuteTracedAsync(CancellationToken ct)
     {
         using var activity = ActivitySourceProvider.ActivitySource.StartActivity(_options.JobName);
 
@@ -102,20 +104,14 @@ public class JobRunner
             activity?.SetTag("intropy.job.processed", summary.Processed);
             activity?.SetTag("intropy.job.failed", summary.Failed);
             activity?.SetTag("intropy.job.skipped", summary.Skipped);
-
-            if (summary.Failed == 0)
-                return JobExitCodes.Success;
-
-            // Failed items exit 1 without an exception; the span must agree with the exit code.
-            activity?.SetStatus(ActivityStatusCode.Error, $"{summary.Failed} item(s) failed");
-            return JobExitCodes.JobFailure;
+            return SetOutcome(activity, JobOutcome.Completed);
         }
         catch (InfrastructureUnavailableException e)
         {
             _logger.LogError(e, "Job {JobName} could not run: {Reason}", _options.JobName, e.Message);
             activity?.AddException(e);
             activity?.SetStatus(ActivityStatusCode.Error, e.Message);
-            return JobExitCodes.InfrastructureFailure;
+            return SetOutcome(activity, JobOutcome.Unavailable);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -123,22 +119,29 @@ public class JobRunner
             // the host did not request falls through to the job-failure catch below, so a stray
             // OperationCanceledException can never report a failed run as success.
             _logger.LogInformation("Job {JobName} was cancelled", _options.JobName);
-            return JobExitCodes.Success;
+            return SetOutcome(activity, JobOutcome.Interrupted);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Job {JobName} failed", _options.JobName);
             activity?.AddException(e);
             activity?.SetStatus(ActivityStatusCode.Error, e.Message);
-            return JobExitCodes.JobFailure;
+            return SetOutcome(activity, JobOutcome.Failed);
         }
     }
 
-    private async Task ShutdownSidecarAsync(int exitCode)
+    private static JobOutcome SetOutcome(Activity? activity, JobOutcome outcome)
+    {
+        activity?.SetTag("intropy.job.outcome", outcome.ToTagValue());
+        return outcome;
+    }
+
+    private async Task ShutdownSidecarAsync(JobOutcome outcome)
     {
         if (_options.SidecarShutdown == SidecarShutdown.Never)
             return;
 
+        var exitCode = outcome.ToExitCode();
         if (_options.SidecarShutdown == SidecarShutdown.OnSuccess && exitCode != JobExitCodes.Success)
         {
             _logger.LogInformation(

@@ -52,7 +52,7 @@ public class TransactionalIntegrationJob<TCtx> : IJob where TCtx : Context
     /// </summary>
     /// <returns>Items published (and completed) as <c>Processed</c> and duplicates as
     /// <c>Skipped</c>. <c>Failed</c> counts both sides: items left in place, and messages the run
-    /// left for redelivery — so a run whose deliveries failed exits 1 like one whose items did. The
+    /// left for redelivery. The
     /// consumed messages' own counts are tagged on the job's span
     /// (<c>intropy.messages.processed</c>, <c>.failed</c>, <c>.skipped</c>).</returns>
     public async Task<RunSummary> ExecuteAsync(CancellationToken ct)

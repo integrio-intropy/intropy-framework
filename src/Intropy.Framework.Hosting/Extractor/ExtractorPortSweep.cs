@@ -33,8 +33,9 @@ internal sealed class ExtractorPortSweep<TCtx>(
     protected override async Task<StepResult<CloudEvent>> RunPipelineAsync(ExtractorRun<TCtx> pipeline,
         SweptItem item, TCtx context, CancellationToken ct)
     {
-        // An item with no content has nothing to extract: fail it and keep it so the run exits 1
-        // instead of silently skipping it. An empty file reads as an empty array on every adapter.
+        // An item with no content has nothing to extract: fail it and keep it, so it is counted
+        // and reported rather than silently skipped. An empty file reads as an empty array on
+        // every adapter.
         var content = await item.ReadAsync(ct);
         if (content.Length == 0)
             return new StepResult<CloudEvent>.TechnicalFailure(new TechnicalFailure("The source item has no content"));

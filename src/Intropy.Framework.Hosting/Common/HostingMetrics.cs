@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
+using Intropy.Framework.Hosting.Jobs;
 using Intropy.Framework.Hosting.Sweeps;
 using Intropy.Framework.Hosting.Messaging;
 
@@ -28,10 +29,10 @@ internal static class HostingMetrics
         [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
 
     private static readonly Counter<long> JobRuns = Meter.CreateCounter<long>(
-        "intropy.job.runs", "{run}", "Run-to-completion job runs, by exit code.");
+        "intropy.job.runs", "{run}", "Job runs, by outcome.");
 
     private static readonly Histogram<double> JobDuration = Meter.CreateHistogram(
-        "intropy.job.duration", "s", "Duration of run-to-completion job runs, sidecar wait and shutdown included.",
+        "intropy.job.duration", "s", "Duration of job runs, by outcome. Waiting for the Dapr sidecar and shutting it down are not included.",
         advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = JobDurationBuckets });
 
     private static readonly Counter<long> SweptItems = Meter.CreateCounter<long>(
@@ -71,15 +72,18 @@ internal static class HostingMetrics
         Meter.CreateObservableUpDownCounter("intropy.messaging.active_messages", ObserveActiveMessages, "{message}",
             "Messages a subscribing block is processing.");
 
-    internal static void RecordJobRun(string jobName, int exitCode, TimeSpan duration)
+    /// <summary>Counts a job run and, when it started, records its duration. A run the Dapr sidecar
+    /// never let start has no duration.</summary>
+    internal static void RecordJobRun(string jobName, JobOutcome outcome, TimeSpan? duration = null)
     {
         var tags = new TagList
         {
             { "intropy.job.name", jobName },
-            { "process.exit.code", exitCode }
+            { "intropy.job.outcome", outcome.ToTagValue() }
         };
         JobRuns.Add(1, tags);
-        JobDuration.Record(duration.TotalSeconds, tags);
+        if (duration is { } elapsed)
+            JobDuration.Record(elapsed.TotalSeconds, tags);
     }
 
     internal static void RecordGatewayRequest(string componentName, string sourcePort, string outcome,

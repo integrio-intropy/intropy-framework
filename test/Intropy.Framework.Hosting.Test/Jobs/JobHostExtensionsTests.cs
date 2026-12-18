@@ -37,7 +37,7 @@ public class JobHostExtensionsTests
     public async Task RunToCompletionAsync_ReturnsTheRunnersExitCode()
     {
         var probe = new TelemetryProviderProbe();
-        var job = new ProbeJob(probe, _ => Task.FromResult(new RunSummary(Processed: 1, Failed: 1, Skipped: 0)));
+        var job = new ProbeJob(probe, _ => throw new InvalidOperationException("job failed"));
 
         var exitCode = await BuildHost(job, probe).RunToCompletionAsync();
 

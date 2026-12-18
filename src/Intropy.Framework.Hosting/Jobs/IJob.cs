@@ -15,7 +15,7 @@ public interface IJob
     /// Executes the job.
     /// </summary>
     /// <param name="ct">A cancellation token that can be used to abort the job.</param>
-    /// <returns>A summary of the execution. <see cref="RunSummary.Failed"/> greater than zero
-    /// maps to a failure exit code.</returns>
+    /// <returns>A summary of what the run did with its items, for the log and the run's span. Items
+    /// that failed are counted, not raised: they do not fail the run. Throw to fail it.</returns>
     Task<RunSummary> ExecuteAsync(CancellationToken ct);
 }
