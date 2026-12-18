@@ -1,7 +1,7 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Process exit codes produced by <see cref="JobRunner"/>.
+/// Process exit codes of a job run by <see cref="ComponentHostExtensions.RunComponentAsync"/>.
 /// </summary>
 public static class JobExitCodes
 {

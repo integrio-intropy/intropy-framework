@@ -34,8 +34,8 @@ namespace Intropy.Framework.Hosting.Sweeps;
 /// downstream (through the queue, for a Transactional Integration).
 /// </para>
 /// <para>
-/// Held by a singleton job, it never captures a scoped pipeline. It needs no sidecar; the
-/// <see cref="JobRunner"/> owns the sidecar lifecycle, job tracing, and exit codes.
+/// Held by a singleton job, it never captures a scoped pipeline. It needs no sidecar; the job's
+/// host owns the sidecar lifecycle, job tracing, and exit codes.
 /// </para>
 /// </remarks>
 /// <typeparam name="TPipeline">The pipeline, resolved per item (<see cref="ResolvePipeline"/>).</typeparam>

@@ -8,9 +8,8 @@ namespace Intropy.Framework.Hosting.TransactionalIntegration;
 /// <summary>
 /// The Transactional Integration's run-to-completion job: in one run it sweeps the source,
 /// publishing each item to the integration's queue through the receive pipeline, while the
-/// send side (<see cref="SendSideRun"/>) consumes the queue through the send pipeline. Hosted
-/// by the <see cref="JobRunner"/>,
-/// which owns the process around it: the sidecar lifecycle, job tracing, and exit-code mapping.
+/// send side (<see cref="SendSideRun"/>) consumes the queue through the send pipeline. The job's
+/// host owns the process around it: the sidecar lifecycle, job tracing, and exit-code mapping.
 /// </summary>
 /// <typeparam name="TCtx">The integration's context type, shared by the receive and send pipelines.</typeparam>
 public class TransactionalIntegrationJob<TCtx> : IJob where TCtx : Context
@@ -95,7 +94,7 @@ public class TransactionalIntegrationJob<TCtx> : IJob where TCtx : Context
         var files = await publisherTask;
         var messages = await subscriberTask;
 
-        // The current span is the job's (JobRunner).
+        // The current span is the job run's.
         var job = Activity.Current;
         job?.SetTag("intropy.messages.processed", messages.Processed);
         job?.SetTag("intropy.messages.failed", messages.Failed);

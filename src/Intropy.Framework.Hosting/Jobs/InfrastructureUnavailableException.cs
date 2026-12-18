@@ -2,8 +2,8 @@ namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
 /// The infrastructure a job depends on did not become usable, so the job could not proceed. Thrown from
-/// <see cref="IJob.ExecuteAsync"/>, it makes the <see cref="JobRunner"/> exit with
-/// <see cref="JobExitCodes.InfrastructureFailure"/> instead of <see cref="JobExitCodes.JobFailure"/>.
+/// <see cref="IJob.ExecuteAsync"/>, it ends the run as unavailable, which exits with
+/// <see cref="JobExitCodes.InfrastructureFailure"/> rather than <see cref="JobExitCodes.JobFailure"/>.
 /// </summary>
 public sealed class InfrastructureUnavailableException : Exception
 {

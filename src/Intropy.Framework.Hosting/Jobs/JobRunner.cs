@@ -11,7 +11,7 @@ namespace Intropy.Framework.Hosting.Jobs;
 /// and maps the outcome to an exit code
 /// (see <see cref="JobExitCodes"/>).
 /// </summary>
-public class JobRunner
+internal sealed class JobRunner
 {
     private readonly DaprClient _daprClient;
     private readonly IJob _job;
@@ -25,7 +25,7 @@ public class JobRunner
     /// <param name="job">The run-to-completion job to execute.</param>
     /// <param name="options">Configuration options.</param>
     /// <param name="loggerFactory">Logger factory for creating loggers.</param>
-    public JobRunner(
+    internal JobRunner(
         DaprClient daprClient,
         IJob job,
         JobOptions options,
@@ -49,7 +49,7 @@ public class JobRunner
     /// 0 when the run completed or the host cancelled it, 1 when the run failed, 2 when
     /// infrastructure was unavailable. See <see cref="JobExitCodes"/>.
     /// </returns>
-    public async Task<int> RunAsync(CancellationToken ct = default)
+    internal async Task<int> RunAsync(CancellationToken ct = default)
     {
         try
         {

@@ -46,8 +46,8 @@ public static class TransactionalIntegrationServiceCollectionExtensions
     /// NOTE: You must register the component identity (<c>AddIntropyFramework</c>),
     /// <c>DaprClient</c>, an ISendPipeline of <typeparamref name="TCtx"/>, and the
     /// source port (<c>AddSourcePort</c>).
-    /// The lifecycle is hosted by <see cref="JobRunner"/>; resolve it and call
-    /// <c>RunAsync</c>.
+    /// The lifecycle runs as a job: run the host with
+    /// <see cref="ComponentHostExtensions.RunComponentAsync"/>.
     /// Only one Transactional Integration may be registered per service provider.
     /// </summary>
     /// <remarks>

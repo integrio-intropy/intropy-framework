@@ -1,7 +1,7 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// When <see cref="JobRunner"/> shuts the Dapr sidecar down after the job. Match it to how the
+/// When the job's host shuts the Dapr sidecar down after the run. Match it to how the
 /// scheduler retries a failed run.
 /// </summary>
 public enum SidecarShutdown

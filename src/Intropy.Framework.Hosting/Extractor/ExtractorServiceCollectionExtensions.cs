@@ -18,9 +18,9 @@ namespace Intropy.Framework.Hosting.Extractor;
 public static class ExtractorServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers one extractor component for sweep processing hosted by
-    /// <see cref="JobRunner"/>. Only one extractor component may be registered per
-    /// service provider.
+    /// Registers one extractor component for sweep processing, run as a job by
+    /// <see cref="ComponentHostExtensions.RunComponentAsync"/>. Only one extractor component may be
+    /// registered per service provider.
     /// </summary>
     /// <remarks>
     /// The pipeline is built in each item's own scope, so steps resolved from the provider passed to

@@ -7,7 +7,7 @@ namespace Intropy.Framework.Hosting.Jobs;
 /// <remarks>
 /// Implementations are expected to be idempotent. A job may also abort itself by throwing
 /// <see cref="OperationCanceledException"/> — e.g. when it decides no processing is needed —
-/// which the runner maps to a success exit code by design.
+/// which ends the run as interrupted, a success exit code by design.
 /// </remarks>
 public interface IJob
 {
