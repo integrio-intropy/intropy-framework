@@ -48,6 +48,8 @@ public static class ComponentHostExtensions
             try
             {
                 runner = host.Services.GetService<JobRunner>();
+                if (runner is not null)
+                    await runner.ValidateAsync();
                 logger = host.Services.GetRequiredService<ILoggerFactory>()
                     .CreateLogger(typeof(ComponentHostExtensions).FullName!);
                 lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();

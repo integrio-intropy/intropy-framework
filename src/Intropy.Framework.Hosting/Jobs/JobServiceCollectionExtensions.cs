@@ -13,9 +13,10 @@ namespace Intropy.Framework.Hosting.Jobs;
 public static class JobServiceCollectionExtensions
 {
     /// <summary>
-    /// Adds a run-to-completion job host to the service collection.
-    /// <typeparamref name="TJob"/> is registered as a singleton if not already registered,
-    /// so an explicit registration (e.g. a pre-built instance) takes precedence.
+    /// Adds a job to the service collection. Each run resolves <typeparamref name="TJob"/> in a new
+    /// DI scope, so the job and its scoped dependencies belong to one run. <typeparamref name="TJob"/>
+    /// is registered as scoped if not already registered, so an explicit registration takes
+    /// precedence; a singleton registration makes the job one instance shared by every run.
     /// </summary>
     /// <typeparam name="TJob">The <see cref="IJob"/> implementation to host.</typeparam>
     /// <param name="services">The service collection to add services to.</param>
@@ -61,18 +62,15 @@ public static class JobServiceCollectionExtensions
                     "JobName is not configured and no component name is registered. Call AddIntropyFramework or set JobName.");
         });
 
-        services.TryAddSingleton<TJob>();
-        services.AddSingleton<IJob>(sp => sp.GetRequiredService<TJob>());
+        services.TryAddScoped<TJob>();
+        services.AddScoped<IJob>(sp => sp.GetRequiredService<TJob>());
+        services.AddSingleton(sp => new JobRegistration(typeof(TJob), sp.GetRequiredService<JobOptions>()));
 
-        services.AddSingleton<JobRunner>(sp =>
-        {
-            var daprClient = sp.GetRequiredService<DaprClient>();
-            var job = sp.GetRequiredService<IJob>();
-            var runnerOptions = sp.GetRequiredService<JobOptions>();
-            var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
-
-            return new JobRunner(daprClient, job, runnerOptions, loggerFactory);
-        });
+        services.AddSingleton<JobRunner>(sp => new JobRunner(
+            sp.GetRequiredService<DaprClient>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<JobRegistration>(),
+            sp.GetRequiredService<ILoggerFactory>()));
 
         return services;
     }

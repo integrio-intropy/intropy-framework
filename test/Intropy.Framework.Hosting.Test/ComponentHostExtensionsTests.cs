@@ -98,6 +98,27 @@ public class ComponentHostExtensionsTests
     }
 
     [Fact]
+    public async Task RunComponentAsync_ReturnsInfrastructureFailure_BeforeTheHostStarts_WhenTheJobCannotBeComposed()
+    {
+        var probe = new TelemetryProviderProbe();
+        var host = new HostBuilder()
+            .ConfigureServices(services =>
+            {
+                services.AddSingleton(Substitute.For<DaprClient>());
+                services.AddSingleton(probe);
+                services.AddHostedService(sp => sp.GetRequiredService<TelemetryProviderProbe>());
+                // The job's dependency is not registered.
+                services.AddJob<JobWithAMissingDependency>(options => options.JobName = "uncomposable-job");
+            })
+            .Build();
+
+        var exitCode = await host.RunComponentAsync();
+
+        Assert.Equal(JobExitCodes.InfrastructureFailure, exitCode);
+        Assert.False(probe.Started);
+    }
+
+    [Fact]
     public async Task RunComponentAsync_RunsAHostWithoutAJob_UntilItIsAskedToStop()
     {
         var probe = new TelemetryProviderProbe();
@@ -228,6 +249,15 @@ public class ComponentHostExtensionsTests
             Disposed = true;
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class MissingDependency;
+
+    private sealed class JobWithAMissingDependency(MissingDependency dependency) : IJob
+    {
+        public MissingDependency Dependency { get; } = dependency;
+
+        public Task<RunSummary> ExecuteAsync(CancellationToken ct) => Task.FromResult(RunSummary.Empty);
     }
 
     private sealed class ProbeJob(TelemetryProviderProbe probe, Func<CancellationToken, Task<RunSummary>> execute)

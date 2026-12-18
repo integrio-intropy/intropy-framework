@@ -348,11 +348,11 @@ public static class TransactionalIntegrationServiceCollectionExtensions
         });
 
         // The receive side, and the lifecycle hosting both.
-        services.AddSingleton(sp => new TransactionalIntegrationReceiver<TCtx>(sp,
+        services.AddScoped(sp => new TransactionalIntegrationReceiver<TCtx>(sp,
             sp.GetRequiredService<FrameworkOptions>(), contextFactory, sp.GetRequiredService<ILoggerFactory>()));
         // The internal queue is probed through the enqueuer that publishes the items, so a replaced enqueuer
         // (a test fake, another transport) that cannot be probed sweeps without the gate.
-        services.AddSingleton(sp =>
+        services.AddScoped(sp =>
         {
             // The receive pipeline is built once here for the same reason the send routes are: so a
             // configuration it cannot be built from — a claim store with no threshold, say — fails

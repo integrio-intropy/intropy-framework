@@ -37,7 +37,8 @@ public class ExtractorRunToCompletionTests
         // The explicit composition check resolves the full graph in a scope, without a sidecar.
         await provider.ValidateExtractorCompositionAsync<ExtractorTestProcess.Input, ExtractorTestProcess.Output, ExtractorTestProcess.TestContext>();
 
-        var job = provider.GetRequiredService<IJob>();
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
         Assert.IsType<ExtractorJob<ExtractorTestProcess.TestContext>>(job);
         Assert.Equal("orders-extractor", provider.GetRequiredService<JobOptions>().JobName);
         Assert.Empty(provider.GetRequiredService<DaprClient>().ReceivedCalls()); // no external calls
@@ -324,7 +325,8 @@ public class ExtractorRunToCompletionTests
         services.RemoveAllKeyed<IFileAdapter>(ExtractorSweepTestProcess.SourceKey);
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         await using var _ = provider.ConfigureAwait(false);
-        var job = provider.GetRequiredService<IJob>();
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => job.ExecuteAsync(CancellationToken.None));
@@ -336,16 +338,18 @@ public class ExtractorRunToCompletionTests
     }
 
     [Fact]
-    public async Task SingletonJob_DoesNotCaptureAScopedPipeline()
+    public async Task ScopedJob_DoesNotCaptureAScopedPipeline()
     {
         var (provider, fakes) = BuildRegistration();
-        var job = provider.GetRequiredService<IJob>(); // singleton resolution must succeed
 
-        // The scoped pipeline is not resolvable from the root provider.
+        // The job and the pipeline are scoped: neither resolves from the root provider.
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IJob>());
         Assert.Throws<InvalidOperationException>(() =>
             provider.GetRequiredService<Extractor<ExtractorTestProcess.Input, ExtractorTestProcess.Output, ExtractorTestProcess.TestContext>>());
 
-        // But the single instance drives fresh per-file scopes end to end.
+        // The run's job drives fresh per-file scopes end to end.
+        await using var scope = provider.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<IJob>();
         fakes.Files.AddFile("order-1.json", ValidInput);
         fakes.Files.AddFile("order-2.json", ValidInput);
         var summary = await job.ExecuteAsync(CancellationToken.None);

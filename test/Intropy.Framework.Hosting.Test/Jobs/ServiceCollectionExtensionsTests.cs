@@ -130,6 +130,42 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddJob_RegistersTheJobScoped()
+    {
+        var services = GetServices();
+        services.AddJob<TestJob>(options => options.JobName = "my-job");
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IJob>());
+        Assert.Same(first.ServiceProvider.GetRequiredService<IJob>(), first.ServiceProvider.GetRequiredService<TestJob>());
+        Assert.NotSame(first.ServiceProvider.GetRequiredService<IJob>(), second.ServiceProvider.GetRequiredService<IJob>());
+    }
+
+    [Fact]
+    public async Task EachRun_ResolvesItsJobAndScopedDependencies_InANewScope()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<DaprClient>());
+        services.AddSingleton<ILoggerFactory>(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+        services.AddSingleton<RunLog>();
+        services.AddScoped<RunDependency>();
+        services.AddJob<RecordingJob>(options => options.JobName = "scoped-job");
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var runner = provider.GetRequiredService<JobRunner>();
+
+        await runner.RunAsync();
+        await runner.RunAsync();
+
+        var log = provider.GetRequiredService<RunLog>();
+        Assert.Equal(2, log.Jobs.Distinct().Count());
+        Assert.Equal(2, log.Dependencies.Distinct().Count());
+        Assert.All(log.Dependencies, d => Assert.True(d.Disposed));
+    }
+
+    [Fact]
     public void AddJob_ShouldReturnServiceCollection_ForMethodChaining()
     {
         // Verifies that the method returns the service collection for fluent API
@@ -145,6 +181,28 @@ public class ServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         services.AddSingleton(_ => new DaprClientBuilder().Build());
         return services;
+    }
+
+    public sealed class RunLog
+    {
+        public List<RecordingJob> Jobs { get; } = [];
+        public List<RunDependency> Dependencies { get; } = [];
+    }
+
+    public sealed class RunDependency : IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    public sealed class RecordingJob(RunLog log, RunDependency dependency) : IJob
+    {
+        public Task<RunSummary> ExecuteAsync(CancellationToken ct)
+        {
+            log.Jobs.Add(this);
+            log.Dependencies.Add(dependency);
+            return Task.FromResult(RunSummary.Empty);
+        }
     }
 
     public class TestJob : IJob

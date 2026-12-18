@@ -23,7 +23,7 @@ namespace Intropy.Framework.Hosting.Sweeps;
 /// port. An exception thrown while the host is cancelling always propagates immediately.
 /// </para>
 /// </remarks>
-/// <param name="provider">The root provider the source ports are resolved from.</param>
+/// <param name="provider">The run's provider the source ports are resolved from.</param>
 /// <param name="frameworkOptions">The component's identity, for errors.</param>
 /// <param name="createSweep">Creates the sweep of one port.</param>
 /// <param name="loggerFactory">The logger factory.</param>

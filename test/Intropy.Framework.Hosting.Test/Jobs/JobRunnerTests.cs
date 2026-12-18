@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Dapr.Client;
 using Intropy.Framework.Hosting.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -495,6 +496,10 @@ public class JobRunnerTests
         await _daprClient.DidNotReceive().ShutdownSidecarAsync(Arg.Any<CancellationToken>());
     }
 
-    private JobRunner CreateRunner() =>
-        new(_daprClient, _job, _options, _loggerFactory);
+    private JobRunner CreateRunner()
+    {
+        var provider = new ServiceCollection().AddSingleton(_job).BuildServiceProvider();
+        return new JobRunner(_daprClient, provider.GetRequiredService<IServiceScopeFactory>(),
+            new JobRegistration(typeof(IJob), _options), _loggerFactory);
+    }
 }

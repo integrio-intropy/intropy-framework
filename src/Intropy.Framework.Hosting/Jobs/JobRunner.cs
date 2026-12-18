@@ -1,20 +1,21 @@
 using System.Diagnostics;
 using Dapr.Client;
 using Intropy.Framework.Hosting.Common;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Hosts an <see cref="IJob"/>: waits for the Dapr sidecar, executes the job
-/// inside a traced activity, shuts the sidecar down (see <see cref="JobOptions.SidecarShutdown"/>),
-/// and maps the outcome to an exit code
-/// (see <see cref="JobExitCodes"/>).
+/// Runs an <see cref="IJob"/> once: waits for the Dapr sidecar, executes the job in its own DI
+/// scope inside a traced activity, shuts the sidecar down (see <see cref="JobOptions.SidecarShutdown"/>),
+/// and maps the outcome to an exit code (see <see cref="JobExitCodes"/>).
 /// </summary>
 internal sealed class JobRunner
 {
     private readonly DaprClient _daprClient;
-    private readonly IJob _job;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly JobRegistration _registration;
     private readonly JobOptions _options;
     private readonly ILogger<JobRunner> _logger;
 
@@ -22,19 +23,30 @@ internal sealed class JobRunner
     /// Creates a new instance of <see cref="JobRunner"/>.
     /// </summary>
     /// <param name="daprClient">The Dapr client used for sidecar operations.</param>
-    /// <param name="job">The run-to-completion job to execute.</param>
-    /// <param name="options">Configuration options.</param>
+    /// <param name="scopes">Creates the scope each run resolves its job in.</param>
+    /// <param name="registration">The job to run, and its options.</param>
     /// <param name="loggerFactory">Logger factory for creating loggers.</param>
     internal JobRunner(
         DaprClient daprClient,
-        IJob job,
-        JobOptions options,
+        IServiceScopeFactory scopes,
+        JobRegistration registration,
         ILoggerFactory loggerFactory)
     {
         _daprClient = daprClient;
-        _job = job;
-        _options = options;
+        _scopes = scopes;
+        _registration = registration;
+        _options = registration.Options;
         _logger = loggerFactory.CreateLogger<JobRunner>();
+    }
+
+    /// <summary>
+    /// Resolves the job once, in a scope of its own, so a job that cannot be composed fails before
+    /// the host starts rather than when it runs.
+    /// </summary>
+    internal async Task ValidateAsync()
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        _ = _registration.Resolve(scope.ServiceProvider);
     }
 
     /// <summary>
@@ -95,7 +107,9 @@ internal sealed class JobRunner
 
         try
         {
-            var summary = await _job.ExecuteAsync(ct);
+            RunSummary summary;
+            await using (var scope = _scopes.CreateAsyncScope())
+                summary = await _registration.Resolve(scope.ServiceProvider).ExecuteAsync(ct);
 
             _logger.LogInformation(
                 "Job {JobName} completed: {Processed} processed, {Failed} failed, {Skipped} skipped",

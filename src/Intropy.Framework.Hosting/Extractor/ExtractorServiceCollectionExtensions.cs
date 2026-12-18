@@ -237,7 +237,7 @@ public static class ExtractorServiceCollectionExtensions
         options.EnsureValidClaimCheckThreshold(nameof(configureOptions));
         services.AddSingleton(options);
 
-        services.AddSingleton(provider => new ExtractorJob<TCtx>(provider,
+        services.AddScoped(provider => new ExtractorJob<TCtx>(provider,
             provider.GetRequiredService<FrameworkOptions>(), routeFor, contextFactory,
             provider.GetRequiredService<ILoggerFactory>()));
         services.AddJob<ExtractorJob<TCtx>>(configureJob);
