@@ -47,6 +47,8 @@ public class JobOptions
     /// <summary>
     /// The port the Dapr app callback listens on for triggers, when the component has no
     /// subscription of its own to serve them. Unset: <c>APP_PORT</c> from the environment, else 8080.
+    /// A component whose subscription serves the callback (a Transactional Integration) takes the
+    /// port from its subscription's options; setting this one fails registration.
     /// </summary>
     public int? CallbackPort { get; set; }
 

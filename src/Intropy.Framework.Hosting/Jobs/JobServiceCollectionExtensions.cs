@@ -48,6 +48,14 @@ public static class JobServiceCollectionExtensions
             options.SidecarTimeout = timeout;
         configureOptions?.Invoke(options);
         ComponentRegistration.EnsureValidCallbackPort(options.CallbackPort, nameof(JobOptions), nameof(configureOptions));
+        // A component whose subscription serves the callback registers the marker first, and its
+        // subscription's options decide the port.
+        var subscriptionServesCallback = services.Any(d => d.ServiceType == typeof(TriggersServedBySubscription));
+        if (subscriptionServesCallback && options.CallbackPort is not null)
+            throw new ArgumentException(
+                $"{nameof(JobOptions)}.{nameof(JobOptions.CallbackPort)} does not apply to a component whose subscription " +
+                "serves the app callback. Set the subscription's CallbackPort (TransactionalIntegrationOptions.CallbackPort) instead.",
+                nameof(configureOptions));
 
         // The component name is only known once the provider is built (FrameworkOptions is
         // options-bound), so the job name and the names defaulted from it are resolved then — in
@@ -90,14 +98,12 @@ public static class JobServiceCollectionExtensions
                 [new JobTrigger(registration.Options.TriggerBinding, registration.Options.JobName, run.ExecuteAsync)],
                 sp.GetRequiredService<ILoggerFactory>().CreateLogger<JobTriggers>());
         });
-        // A component whose subscription serves the callback registers the marker first; its
-        // callback serves the triggers too.
-        var servesCallback = !services.Any(d => d.ServiceType == typeof(TriggersServedBySubscription));
+        // The subscription's callback serves the triggers too, when there is one.
         services.AddHostedService(sp => new TriggeredJobService(
             sp.GetRequiredService<JobRun>(),
             sp.GetRequiredService<JobRegistration>(),
             sp.GetRequiredService<JobTriggers>(),
-            servesCallback,
+            !subscriptionServesCallback,
             sp.GetRequiredService<ILoggerFactory>()));
 
         return services;

@@ -348,6 +348,20 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddTransactionalIntegration_RejectsAJobCallbackPort_BecauseTheSendSideServesTheCallback()
+    {
+        var services = GetServices();
+
+        var error = Assert.Throws<ArgumentException>(() => services.AddTransactionalIntegration(options =>
+        {
+            options.DaprPubSubName = "test-pubsub";
+            options.DaprTopicName = "test-topic";
+        }, job => job.CallbackPort = 9000));
+
+        Assert.Contains("TransactionalIntegrationOptions.CallbackPort", error.Message);
+    }
+
+    [Fact]
     public void AddTransactionalIntegration_AppliesRunnerSettings()
     {
         // Verifies that the job name and sidecar timeouts are configurable through the runner options
