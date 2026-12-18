@@ -1,8 +1,8 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// What a run did with its items: a run-to-completion job's result, and the result of each part
-/// of a run (a sweep of a source port, a subscription's messages) that the job adds together.
+/// What a run did with its items: a job's result, and the result of each part of a run (a sweep
+/// of a source port) that the job adds together.
 /// </summary>
 /// <param name="Processed">The number of items processed.</param>
 /// <param name="Failed">The number of items that failed and were left for the next run. Failed items

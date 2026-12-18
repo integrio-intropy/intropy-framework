@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Extension methods for configuring run-to-completion job hosting in the service collection.
+/// Extension methods for registering a job in the service collection.
 /// </summary>
 public static class JobServiceCollectionExtensions
 {

@@ -1,8 +1,9 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// A run-to-completion workload: one sweep, then exit. Scheduled externally
-/// (system host locally, Kubernetes CronJob in production).
+/// A component's work, one sweep per run. The deployment decides when it runs: once per process
+/// (scheduled from outside, such as by a Kubernetes CronJob), or each time a Dapr input binding
+/// triggers it (see <c>INTROPY_JOB_MODE</c>). Each run resolves the job in a DI scope of its own.
 /// </summary>
 /// <remarks>
 /// Implementations are expected to be idempotent. A job may also abort itself by throwing

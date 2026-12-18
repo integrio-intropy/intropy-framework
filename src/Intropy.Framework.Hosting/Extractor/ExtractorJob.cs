@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace Intropy.Framework.Hosting.Extractor;
 
 /// <summary>
-/// The extractor's run-to-completion job: one sweep of each source port
+/// The extractor's job: each run sweeps each source port once
 /// (<see cref="ExtractorPortSweep{TCtx}"/>), where each source item is read as UTF-8 text and run
 /// through the pipeline of the port's route. A published item (or one routed as a delivered
 /// business incident) and an idempotent duplicate are completed as the source port says

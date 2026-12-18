@@ -13,7 +13,7 @@ namespace Intropy.Framework.Hosting.Extractor;
 /// <summary>
 /// Registers an extractor: the pipeline, built per item with
 /// <see cref="ExtractorBuilder{TInput,TOutput,TCtx}"/>, and the job that runs each source item
-/// through it, hosted by the run-to-completion runner.
+/// through it, run by <see cref="ComponentHostExtensions.RunComponentAsync"/> once or on triggers.
 /// </summary>
 public static class ExtractorServiceCollectionExtensions
 {

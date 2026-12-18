@@ -1,8 +1,8 @@
 namespace Intropy.Framework.Hosting.Sweeps;
 
 /// <summary>
-/// A component's source: a port a run-to-completion component (an extractor or a transactional
-/// integration) sweeps once per run. The kind of source decides what the port's items are and
+/// A component's source: a port a component's job (an extractor's or a transactional
+/// integration's) sweeps once per run. The kind of source decides what the port's items are and
 /// what happens to an item once the component has handled it: a
 /// <see cref="FileSweeps.FileSourcePort"/> lists files and deletes or archives each handled one.
 /// </summary>

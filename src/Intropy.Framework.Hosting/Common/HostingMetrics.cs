@@ -9,8 +9,8 @@ using Intropy.Framework.Hosting.Messaging;
 namespace Intropy.Framework.Hosting.Common;
 
 /// <summary>
-/// The Hosting package's metrics: one run-to-completion job run, one swept item, one consumed
-/// message and one gateway request at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
+/// The Hosting package's metrics: one job run or trigger, one swept item, one consumed message and
+/// one gateway request at a time. Subscribe with <c>AddMeter(IntropyTelemetry.Meters)</c>.
 /// </summary>
 internal static class HostingMetrics
 {

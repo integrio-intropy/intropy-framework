@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Intropy.Framework.Hosting.Sweeps;
 
 /// <summary>
-/// One sweep of one of a run-to-completion component's source ports with a pipeline per item:
+/// One sweep of one of a job's source ports with a pipeline per item:
 /// the port's <see cref="ISourceSweep"/> lists and completes the items, and this runs each item
 /// through the component's pipeline. A handled item and an idempotent duplicate are completed; a
 /// failed item stays for the next run. It is a part of a run, not the job itself:
