@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Intropy.Framework.Hosting.Common;
 using Microsoft.Extensions.Logging;
 
@@ -6,8 +7,10 @@ namespace Intropy.Framework.Hosting.Jobs;
 /// <summary>A job that runs when its trigger arrives.</summary>
 /// <param name="BindingName">The name of the Dapr input binding that triggers the job.</param>
 /// <param name="JobName">The job's name, for logs and metrics.</param>
-/// <param name="RunAsync">Runs the job once. Cancelled when the host is stopping.</param>
-internal sealed record JobTrigger(string BindingName, string JobName, Func<CancellationToken, Task> RunAsync);
+/// <param name="RunAsync">Runs the job once, continuing the trigger's trace context. Cancelled when
+/// the host is stopping.</param>
+internal sealed record JobTrigger(string BindingName, string JobName,
+    Func<ActivityContext, CancellationToken, Task> RunAsync);
 
 /// <summary>What <see cref="JobTriggers.TryStart"/> did with a trigger.</summary>
 internal enum TriggerResult
@@ -50,7 +53,10 @@ internal sealed class JobTriggers : IAsyncDisposable
 
     /// <summary>Starts a run of the job <paramref name="bindingName"/> triggers, unless it is
     /// already running or the host is stopping.</summary>
-    internal TriggerResult TryStart(string bindingName)
+    /// <param name="bindingName">The input binding the trigger came from.</param>
+    /// <param name="trigger">The trigger's trace context, which the run continues;
+    /// <see langword="default"/> when it carried none.</param>
+    internal TriggerResult TryStart(string bindingName, ActivityContext trigger = default)
     {
         if (!_triggers.TryGetValue(bindingName, out var entry))
             return TriggerResult.Unknown;
@@ -73,7 +79,7 @@ internal sealed class JobTriggers : IAsyncDisposable
             }
 
             HostingMetrics.RecordJobTrigger(entry.Trigger.JobName, started: true);
-            entry.Run = Task.Run(() => RunAsync(entry.Trigger), CancellationToken.None);
+            entry.Run = Task.Run(() => RunAsync(entry.Trigger, trigger), CancellationToken.None);
             return TriggerResult.Started;
         }
     }
@@ -99,11 +105,11 @@ internal sealed class JobTriggers : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private async Task RunAsync(JobTrigger trigger)
+    private async Task RunAsync(JobTrigger trigger, ActivityContext parent)
     {
         try
         {
-            await trigger.RunAsync(_stopping.Token);
+            await trigger.RunAsync(parent, _stopping.Token);
         }
         catch (Exception e)
         {

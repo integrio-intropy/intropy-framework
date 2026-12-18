@@ -355,9 +355,11 @@ public static class TransactionalIntegrationServiceCollectionExtensions
                 sp.GetRequiredService<TransactionalIntegrationOptions>(),
                 componentName,
                 sp.GetRequiredService<InternalQueueReadinessGate>(),
-                sp.GetRequiredService<ILoggerFactory>());
+                sp.GetRequiredService<ILoggerFactory>(),
+                triggers: sp.GetService<JobTriggers>());
         });
         services.AddHostedService(sp => sp.GetRequiredService<SendSideService>());
+        services.AddSingleton<TriggersServedBySubscription>();
         services.AddSingleton<IDrainBeforeExit>(sp => sp.GetRequiredService<SendSideService>());
 
         // The host must wait for the send side to drain: grace period, interruption and callback teardown.

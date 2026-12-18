@@ -11,7 +11,8 @@ namespace Intropy.Framework.Hosting.TransactionalIntegration;
 /// The send side of a Transactional Integration: serves the Dapr gRPC app callback through which
 /// the sidecar pushes the integration's queue, for as long as the host runs, and hands each message
 /// to its send route (<see cref="RoutingMessageHandler"/>). Internal queue probes are acknowledged
-/// without a send route and reported to the <see cref="InternalQueueReadinessGate"/>.
+/// without a send route and reported to the <see cref="InternalQueueReadinessGate"/>. When the job
+/// runs on triggers, the same callback serves them.
 /// </summary>
 /// <remarks>
 /// A process that runs its job once drains the send side before it exits (see
@@ -27,13 +28,16 @@ namespace Intropy.Framework.Hosting.TransactionalIntegration;
 /// <param name="loggerFactory">Creates the send side's and the consumer's loggers.</param>
 /// <param name="timeProvider">Time source for the idle clock. Defaults to
 /// <see cref="TimeProvider.System"/>. Override in tests to control time.</param>
+/// <param name="triggers">The job's triggers when it runs on triggers; <see langword="null"/> when
+/// it runs once.</param>
 internal sealed class SendSideService(
     RoutingMessageHandler handler,
     TransactionalIntegrationOptions options,
     string componentName,
     InternalQueueReadinessGate readinessGate,
     ILoggerFactory loggerFactory,
-    TimeProvider? timeProvider = null) : IHostedService, IDrainBeforeExit, IAsyncDisposable
+    TimeProvider? timeProvider = null,
+    JobTriggers? triggers = null) : IHostedService, IDrainBeforeExit, IAsyncDisposable
 {
     private readonly ILogger _logger = loggerFactory.CreateLogger<SendSideService>();
     private readonly SemaphoreSlim _stopping = new(1, 1);
@@ -46,9 +50,12 @@ internal sealed class SendSideService(
             new MessageConsumerSettings(options.DaprPubSubName, options.DaprTopicName,
                 options.MaxMessageProcessingTime, options.PostIdleGracePeriod),
             HandleAsync, options.CallbackPort, componentName, loggerFactory,
-            timeProvider: timeProvider, cancellationToken: cancellationToken);
+            timeProvider: timeProvider, triggers: triggers, cancellationToken: cancellationToken);
         _logger.LogInformation("Serving the Dapr app callback on port {Port} for topic {Topic} on {PubSub}",
             _subscription.Port, options.DaprTopicName, options.DaprPubSubName);
+        if (triggers is not null)
+            _logger.LogInformation(
+                "The send side consumes for as long as the host runs; IdleTimeout does not apply when the job runs on triggers");
     }
 
     /// <summary>

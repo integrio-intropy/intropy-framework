@@ -589,7 +589,9 @@ public class JobRunnerTests
     private JobRunner CreateRunner(params IDrainBeforeExit[] drains)
     {
         var provider = new ServiceCollection().AddSingleton(_job).BuildServiceProvider();
-        return new JobRunner(_daprClient, provider.GetRequiredService<IServiceScopeFactory>(),
-            new JobRegistration(typeof(IJob), _options), _loggerFactory, drains);
+        var registration = new JobRegistration(typeof(IJob), _options);
+        return new JobRunner(_daprClient,
+            new JobRun(provider.GetRequiredService<IServiceScopeFactory>(), registration, _loggerFactory),
+            registration, _loggerFactory, drains);
     }
 }

@@ -1,7 +1,5 @@
-using System.Diagnostics;
 using Dapr.Client;
 using Intropy.Framework.Hosting.Common;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Intropy.Framework.Hosting.Jobs;
@@ -15,8 +13,7 @@ namespace Intropy.Framework.Hosting.Jobs;
 internal sealed class JobRunner
 {
     private readonly DaprClient _daprClient;
-    private readonly IServiceScopeFactory _scopes;
-    private readonly JobRegistration _registration;
+    private readonly JobRun _run;
     private readonly JobOptions _options;
     private readonly IReadOnlyList<IDrainBeforeExit> _drains;
     private readonly ILogger<JobRunner> _logger;
@@ -25,20 +22,19 @@ internal sealed class JobRunner
     /// Creates a new instance of <see cref="JobRunner"/>.
     /// </summary>
     /// <param name="daprClient">The Dapr client used for sidecar operations.</param>
-    /// <param name="scopes">Creates the scope each run resolves its job in.</param>
+    /// <param name="run">Executes the run.</param>
     /// <param name="registration">The job to run, and its options.</param>
     /// <param name="loggerFactory">Logger factory for creating loggers.</param>
     /// <param name="drains">Work finished after the run, before the sidecar shuts down.</param>
     internal JobRunner(
         DaprClient daprClient,
-        IServiceScopeFactory scopes,
+        JobRun run,
         JobRegistration registration,
         ILoggerFactory loggerFactory,
         IEnumerable<IDrainBeforeExit>? drains = null)
     {
         _daprClient = daprClient;
-        _scopes = scopes;
-        _registration = registration;
+        _run = run;
         _options = registration.Options;
         _drains = drains?.ToList() ?? [];
         _logger = loggerFactory.CreateLogger<JobRunner>();
@@ -48,11 +44,7 @@ internal sealed class JobRunner
     /// Resolves the job once, in a scope of its own, so a job that cannot be composed fails before
     /// the host starts rather than when it runs.
     /// </summary>
-    internal async Task ValidateAsync()
-    {
-        await using var scope = _scopes.CreateAsyncScope();
-        _ = _registration.Resolve(scope.ServiceProvider);
-    }
+    internal Task ValidateAsync() => _run.ValidateAsync();
 
     /// <summary>
     /// Runs the job to completion.
@@ -68,6 +60,7 @@ internal sealed class JobRunner
     /// </returns>
     internal async Task<int> RunAsync(CancellationToken ct = default)
     {
+        _logger.LogInformation("Job {JobName} runs once", _options.JobName);
         try
         {
             await DaprSidecarManager.WaitAsync(_daprClient, _options.SidecarTimeout, _logger, ct);
@@ -89,7 +82,7 @@ internal sealed class JobRunner
         var outcome = JobOutcome.Failed;
         try
         {
-            outcome = await ExecuteJobAsync(ct);
+            outcome = await _run.ExecuteAsync(default, ct);
             return outcome.ToExitCode();
         }
         finally
@@ -113,63 +106,6 @@ internal sealed class JobRunner
                 _logger.LogWarning(e, "Job {JobName} could not finish its work after the run", _options.JobName);
             }
         }
-    }
-
-    private async Task<JobOutcome> ExecuteJobAsync(CancellationToken ct)
-    {
-        var start = Stopwatch.GetTimestamp();
-        var outcome = await ExecuteTracedAsync(ct);
-        HostingMetrics.RecordJobRun(_options.JobName, outcome, Stopwatch.GetElapsedTime(start));
-        return outcome;
-    }
-
-    private async Task<JobOutcome> ExecuteTracedAsync(CancellationToken ct)
-    {
-        using var activity = ActivitySourceProvider.ActivitySource.StartActivity(_options.JobName);
-
-        try
-        {
-            RunSummary summary;
-            await using (var scope = _scopes.CreateAsyncScope())
-                summary = await _registration.Resolve(scope.ServiceProvider).ExecuteAsync(ct);
-
-            _logger.LogInformation(
-                "Job {JobName} completed: {Processed} processed, {Failed} failed, {Skipped} skipped",
-                _options.JobName, summary.Processed, summary.Failed, summary.Skipped);
-
-            activity?.SetTag("intropy.job.processed", summary.Processed);
-            activity?.SetTag("intropy.job.failed", summary.Failed);
-            activity?.SetTag("intropy.job.skipped", summary.Skipped);
-            return SetOutcome(activity, JobOutcome.Completed);
-        }
-        catch (InfrastructureUnavailableException e)
-        {
-            _logger.LogError(e, "Job {JobName} could not run: {Reason}", _options.JobName, e.Message);
-            activity?.AddException(e);
-            activity?.SetStatus(ActivityStatusCode.Error, e.Message);
-            return SetOutcome(activity, JobOutcome.Unavailable);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // Host cancellation is not failure by design: the job is idempotent. A cancellation
-            // the host did not request falls through to the job-failure catch below, so a stray
-            // OperationCanceledException can never report a failed run as success.
-            _logger.LogInformation("Job {JobName} was cancelled", _options.JobName);
-            return SetOutcome(activity, JobOutcome.Interrupted);
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "Job {JobName} failed", _options.JobName);
-            activity?.AddException(e);
-            activity?.SetStatus(ActivityStatusCode.Error, e.Message);
-            return SetOutcome(activity, JobOutcome.Failed);
-        }
-    }
-
-    private static JobOutcome SetOutcome(Activity? activity, JobOutcome outcome)
-    {
-        activity?.SetTag("intropy.job.outcome", outcome.ToTagValue());
-        return outcome;
     }
 
     private async Task ShutdownSidecarAsync(JobOutcome outcome)

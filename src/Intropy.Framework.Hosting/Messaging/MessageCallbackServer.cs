@@ -109,7 +109,8 @@ internal sealed class MessageCallbackServer(
         public override Task<BindingEventResponse> OnBindingEvent(BindingEventRequest request,
             ServerCallContext context)
         {
-            if (triggers?.TryStart(request.Name) is TriggerResult.Started or TriggerResult.Skipped)
+            if (triggers?.TryStart(request.Name, DeliveryContext(context.RequestHeaders))
+                is TriggerResult.Started or TriggerResult.Skipped)
                 return Task.FromResult(new BindingEventResponse());
 
             logger.LogError("Input binding {Binding} triggered no job: no job is registered for it", request.Name);
@@ -179,8 +180,8 @@ internal sealed class MessageCallbackServer(
             return bulkConsumer.HandleAsync(request, context.CancellationToken);
         }
 
-        /// <summary>The trace context of the sidecar's span delivering the message, from the call's
-        /// metadata; <see langword="default"/> when it sent none.</summary>
+        /// <summary>The trace context of the sidecar's span delivering the message or the trigger,
+        /// from the call's metadata; <see langword="default"/> when it sent none.</summary>
         private static ActivityContext DeliveryContext(Metadata headers) =>
             MessageActivity.TryParseTraceContext(headers.GetValue("traceparent"), headers.GetValue("tracestate"),
                 out var context)

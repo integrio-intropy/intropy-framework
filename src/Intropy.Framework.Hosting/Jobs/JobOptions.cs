@@ -1,7 +1,8 @@
 namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
-/// Configuration options for a run-to-completion job host.
+/// Configuration options for a job. The sidecar options apply when the process runs the job once;
+/// <see cref="TriggerBinding"/> and <see cref="CallbackPort"/> when it runs the job on triggers.
 /// </summary>
 public class JobOptions
 {
@@ -37,6 +38,23 @@ public class JobOptions
     /// <value>Default: <see cref="Jobs.SidecarShutdown.Always"/></value>
     public SidecarShutdown SidecarShutdown { get; set; } = SidecarShutdown.Always;
 
+    /// <summary>
+    /// The Dapr input binding whose events trigger the job when the process runs it on triggers
+    /// (<c>INTROPY_JOB_MODE=triggered</c>). When empty, <c>{JobName}-trigger</c>.
+    /// </summary>
+    public string TriggerBinding { get; set; } = "";
+
+    /// <summary>
+    /// The port the Dapr app callback listens on for triggers, when the component has no
+    /// subscription of its own to serve them. Unset: <c>APP_PORT</c> from the environment, else 8080.
+    /// </summary>
+    public int? CallbackPort { get; set; }
+
+    /// <summary>How the process runs the job, from <c>INTROPY_JOB_MODE</c>.</summary>
+    internal JobMode Mode { get; set; } = JobMode.Once;
+
+    internal const string ModeEnvironmentVariable = "INTROPY_JOB_MODE";
+
     internal const string SidecarShutdownEnvironmentVariable = "INTROPY_JOB_SIDECAR_SHUTDOWN";
 
     internal const string SidecarTimeoutEnvironmentVariable = "INTROPY_JOB_SIDECAR_TIMEOUT_SECONDS";
@@ -54,6 +72,31 @@ public class JobOptions
         throw new InvalidOperationException(
             $"{SidecarTimeoutEnvironmentVariable} is '{value}'; expected a positive whole number of seconds.");
     }
+
+    /// <summary>Parses the deployment's <c>INTROPY_JOB_MODE</c>: <c>once</c> or <c>triggered</c>; unset
+    /// or empty is null. Anything else fails, so a typo cannot silently run the job once.</summary>
+    internal static JobMode? ParseMode(string? value) =>
+        value?.Trim().ToUpperInvariant() switch
+        {
+            null or "" => null,
+            "ONCE" => JobMode.Once,
+            "TRIGGERED" => JobMode.Triggered,
+            _ => throw new InvalidOperationException(
+                $"{ModeEnvironmentVariable} is '{value}'; expected once or triggered."),
+        };
+
+    /// <summary>A copy of these options named <paramref name="jobName"/>, with the trigger binding
+    /// defaulted from it.</summary>
+    internal JobOptions Named(string jobName) => new()
+    {
+        JobName = jobName,
+        TriggerBinding = string.IsNullOrWhiteSpace(TriggerBinding) ? $"{jobName}-trigger" : TriggerBinding,
+        CallbackPort = CallbackPort,
+        Mode = Mode,
+        SidecarTimeout = SidecarTimeout,
+        SidecarShutdownTimeout = SidecarShutdownTimeout,
+        SidecarShutdown = SidecarShutdown,
+    };
 
     /// <summary>Parses the deployment's <c>INTROPY_JOB_SIDECAR_SHUTDOWN</c>; unset or empty is
     /// null. Anything but a member name fails, so a typo cannot silently keep the default.</summary>

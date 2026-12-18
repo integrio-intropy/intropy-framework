@@ -101,7 +101,7 @@ public class JobTriggersTests
     }
 
     private static JobTriggers Triggers(params (string Binding, string Job, Func<CancellationToken, Task> Run)[] jobs) =>
-        new(jobs.Select(j => new JobTrigger(j.Binding, j.Job, j.Run)), NullLogger.Instance);
+        new(jobs.Select(j => new JobTrigger(j.Binding, j.Job, (_, ct) => j.Run(ct))), NullLogger.Instance);
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

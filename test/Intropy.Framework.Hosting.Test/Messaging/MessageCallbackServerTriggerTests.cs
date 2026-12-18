@@ -1,8 +1,5 @@
 using Dapr.AppCallback.Autogen.Grpc.v1;
-using Google.Protobuf;
-using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
-using Grpc.Net.Client;
 using Intropy.Framework.Hosting.Jobs;
 using Intropy.Framework.Hosting.Messaging;
 using Intropy.Framework.Testing.Delivery;
@@ -21,8 +18,8 @@ public sealed class MessageCallbackServerTriggerTests
     {
         await using var server = await TriggerServer.StartAsync();
 
-        var bindings = await server.Client.ListInputBindingsAsync(new Empty());
-        var subscriptions = await server.Client.ListTopicSubscriptionsAsync(new Empty());
+        var bindings = await server.Client.ListInputBindingsAsync();
+        var subscriptions = await server.Client.ListTopicSubscriptionsAsync();
 
         Assert.Equal(["orders-trigger"], bindings.Bindings);
         Assert.Empty(subscriptions.Subscriptions);
@@ -33,7 +30,7 @@ public sealed class MessageCallbackServerTriggerTests
     {
         await using var server = await TriggerServer.StartAsync();
 
-        var response = await server.Client.OnBindingEventAsync(new BindingEventRequest { Name = "orders-trigger" })
+        var response = await server.Client.TriggerAsync("orders-trigger")
             .WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.NotNull(response);
@@ -44,10 +41,10 @@ public sealed class MessageCallbackServerTriggerTests
     public async Task ABindingEventWhileTheJobRuns_IsAcknowledged()
     {
         await using var server = await TriggerServer.StartAsync();
-        await server.Client.OnBindingEventAsync(new BindingEventRequest { Name = "orders-trigger" });
+        await server.Client.TriggerAsync("orders-trigger");
         await server.Ran.WaitAsync(TimeSpan.FromSeconds(10));
 
-        var skipped = await server.Client.OnBindingEventAsync(new BindingEventRequest { Name = "orders-trigger" });
+        var skipped = await server.Client.TriggerAsync("orders-trigger");
 
         Assert.NotNull(skipped);
     }
@@ -58,7 +55,7 @@ public sealed class MessageCallbackServerTriggerTests
         await using var server = await TriggerServer.StartAsync();
 
         var refused = await Assert.ThrowsAsync<RpcException>(() =>
-            server.Client.OnBindingEventAsync(new BindingEventRequest { Name = "something-else" }));
+            server.Client.TriggerAsync("something-else"));
 
         Assert.Equal(StatusCode.NotFound, refused.StatusCode);
     }
@@ -81,23 +78,21 @@ public sealed class MessageCallbackServerTriggerTests
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly JobTriggers _triggers;
         private readonly MessageCallbackServer _server;
-        private readonly GrpcChannel _channel;
 
         private TriggerServer()
         {
             var port = AppCallbackDelivery.AvailablePort();
-            _triggers = new JobTriggers([new JobTrigger("orders-trigger", "orders", async ct =>
+            _triggers = new JobTriggers([new JobTrigger("orders-trigger", "orders", async (_, ct) =>
             {
                 _ran.TrySetResult();
                 await _release.Task.WaitAsync(ct);
             })], NullLogger.Instance);
             _server = new MessageCallbackServer(consumer: null, bulkConsumer: null, port, NullLoggerFactory.Instance,
                 _triggers);
-            _channel = GrpcChannel.ForAddress($"http://127.0.0.1:{port}");
-            Client = new CallbackClient(_channel.CreateCallInvoker());
+            Client = new AppCallbackClient(port);
         }
 
-        public CallbackClient Client { get; }
+        public AppCallbackClient Client { get; }
 
         public Task Ran => _ran.Task;
 
@@ -112,39 +107,10 @@ public sealed class MessageCallbackServerTriggerTests
         {
             _release.TrySetResult();
             await _triggers.StopAsync(CancellationToken.None);
-            _channel.Dispose();
+            Client.Dispose();
             await _server.StopAsync(CancellationToken.None);
             await _server.DisposeAsync();
             await _triggers.DisposeAsync();
-        }
-    }
-
-    /// <summary>Calls the app callback the way the sidecar does.</summary>
-    private sealed class CallbackClient(CallInvoker invoker)
-    {
-        private static readonly string Service = AppCallback.Descriptor.FullName;
-
-        public Task<ListInputBindingsResponse> ListInputBindingsAsync(Empty request) =>
-            CallAsync("ListInputBindings", request, ListInputBindingsResponse.Parser);
-
-        public Task<ListTopicSubscriptionsResponse> ListTopicSubscriptionsAsync(Empty request) =>
-            CallAsync("ListTopicSubscriptions", request, ListTopicSubscriptionsResponse.Parser);
-
-        public Task<BindingEventResponse> OnBindingEventAsync(BindingEventRequest request) =>
-            CallAsync("OnBindingEvent", request, BindingEventResponse.Parser);
-
-        public Task<TopicEventResponse> OnTopicEventAsync(TopicEventRequest request) =>
-            CallAsync("OnTopicEvent", request, TopicEventResponse.Parser);
-
-        private async Task<TResponse> CallAsync<TRequest, TResponse>(string method, TRequest request,
-            MessageParser<TResponse> parser)
-            where TRequest : class, IMessage<TRequest>
-            where TResponse : class, IMessage<TResponse>
-        {
-            var descriptor = new Method<TRequest, TResponse>(MethodType.Unary, Service, method,
-                Marshallers.Create<TRequest>(r => r.ToByteArray(), _ => throw new NotSupportedException()),
-                Marshallers.Create(r => r.ToByteArray(), parser.ParseFrom));
-            return await invoker.AsyncUnaryCall(descriptor, null, new CallOptions(), request);
         }
     }
 }
