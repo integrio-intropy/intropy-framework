@@ -496,10 +496,100 @@ public class JobRunnerTests
         await _daprClient.DidNotReceive().ShutdownSidecarAsync(Arg.Any<CancellationToken>());
     }
 
-    private JobRunner CreateRunner()
+    [Fact]
+    public async Task RunAsync_DrainsAfterTheRun_BeforeTheSidecarShutsDown()
+    {
+        var order = new List<string>();
+        _job.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            order.Add("run");
+            return RunSummary.Empty;
+        });
+        _daprClient.ShutdownSidecarAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            order.Add("shutdown");
+            return Task.CompletedTask;
+        });
+        var drain = new RecordingDrain(() => order.Add("drain"));
+
+        await CreateRunner(drain).RunAsync();
+
+        Assert.Equal(["run", "drain", "shutdown"], order);
+        Assert.False(drain.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task RunAsync_DrainsAfterAFailedRun()
+    {
+        _job.ExecuteAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("job failed"));
+        var drain = new RecordingDrain();
+
+        var result = await CreateRunner(drain).RunAsync();
+
+        Assert.Equal(JobExitCodes.JobFailure, result);
+        Assert.True(drain.Drained);
+    }
+
+    [Fact]
+    public async Task RunAsync_DrainsWithTheHostsCancellation_WhenTheHostCancelsTheRun()
+    {
+        using var cts = new CancellationTokenSource();
+        _job.ExecuteAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<RunSummary>>(async _ =>
+            {
+                await cts.CancelAsync();
+                throw new OperationCanceledException(cts.Token);
+            });
+        var drain = new RecordingDrain();
+
+        await CreateRunner(drain).RunAsync(cts.Token);
+
+        Assert.True(drain.Drained);
+        Assert.True(drain.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task RunAsync_KeepsTheRunsOutcome_WhenADrainFails()
+    {
+        _job.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(RunSummary.Empty);
+        var drain = new RecordingDrain(() => throw new InvalidOperationException("drain failed"));
+
+        var result = await CreateRunner(drain).RunAsync();
+
+        Assert.Equal(JobExitCodes.Success, result);
+        await _daprClient.Received(1).ShutdownSidecarAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotDrain_WhenTheSidecarNeverBecomesAvailable()
+    {
+        _daprClient.WaitForSidecarAsync(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("sidecar unreachable"));
+        var drain = new RecordingDrain();
+
+        await CreateRunner(drain).RunAsync();
+
+        Assert.False(drain.Drained);
+    }
+
+    private sealed class RecordingDrain(Action? onDrain = null) : IDrainBeforeExit
+    {
+        public bool Drained { get; private set; }
+        public CancellationToken Token { get; private set; }
+
+        public Task DrainAsync(CancellationToken ct)
+        {
+            Drained = true;
+            Token = ct;
+            onDrain?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
+    private JobRunner CreateRunner(params IDrainBeforeExit[] drains)
     {
         var provider = new ServiceCollection().AddSingleton(_job).BuildServiceProvider();
         return new JobRunner(_daprClient, provider.GetRequiredService<IServiceScopeFactory>(),
-            new JobRegistration(typeof(IJob), _options), _loggerFactory);
+            new JobRegistration(typeof(IJob), _options), _loggerFactory, drains);
     }
 }

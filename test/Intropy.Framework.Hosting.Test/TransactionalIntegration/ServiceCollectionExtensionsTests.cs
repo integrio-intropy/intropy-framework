@@ -11,6 +11,8 @@ using Intropy.Framework.Hosting.Jobs;
 using Intropy.Framework.Hosting.TransactionalIntegration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 
@@ -301,7 +303,7 @@ public class ServiceCollectionExtensionsTests
     [Fact]
     public void AddTransactionalIntegration_ShouldHostTheLifecycleOnTheJobRunner()
     {
-        // Verifies that the lifecycle is the run-to-completion job and the shared runner hosts it
+        // Verifies that the lifecycle is the integration's job and the shared runner hosts it
         var services = GetServices();
         services.AddSingleton(Substitute.For<IFileAdapter>());
         services.AddSingleton(Substitute.For<ILoggerFactory>());
@@ -320,6 +322,29 @@ public class ServiceCollectionExtensionsTests
         Assert.Same(provider.GetRequiredService<TransactionalIntegrationJob<Context>>(),
             provider.GetRequiredService<IJob>());
         Assert.Equal("orders-integration", provider.GetRequiredService<JobOptions>().JobName);
+    }
+
+    [Fact]
+    public void AddTransactionalIntegration_HostsTheSendSideForTheHostsLifetime_AndDrainsItBeforeExit()
+    {
+        var services = GetServices();
+        services.AddLogging();
+        services.AddSingleton(Substitute.For<ISendPipeline<Context>>());
+        services.AddSingleton(Substitute.For<IReceivePipeline<Context>>());
+
+        services.AddTransactionalIntegration(options =>
+        {
+            options.DaprPubSubName = "test-pubsub";
+            options.DaprTopicName = "test-topic";
+            options.PostIdleGracePeriod = TimeSpan.FromMinutes(2);
+        });
+
+        var provider = services.BuildServiceProvider();
+        var sendSide = provider.GetRequiredService<SendSideService>();
+        Assert.Contains(sendSide, provider.GetServices<IHostedService>());
+        Assert.Same(sendSide, Assert.Single(provider.GetServices<IDrainBeforeExit>()));
+        // The host waits for the send side's grace period when it stops.
+        Assert.True(provider.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout >= TimeSpan.FromMinutes(2));
     }
 
     [Fact]

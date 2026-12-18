@@ -107,7 +107,7 @@ public class TransactionalIntegrationRoutesTests
             routes => routes.On<OrderFile, string>(["orders-in"], (send, _) => send));
 
         var error = Assert.Throws<InvalidOperationException>(() =>
-            services.BuildServiceProvider().GetRequiredService<SendSideRun>());
+            services.BuildServiceProvider().GetRequiredService<SendSideService>());
 
         Assert.Contains("route 'orders-in' composition failed", error.Message);
     }
@@ -126,7 +126,7 @@ public class TransactionalIntegrationRoutesTests
         var provider = services.BuildServiceProvider();
         Assert.Equal("configured-topic", provider.GetRequiredService<TransactionalIntegrationOptions>().DaprTopicName);
         Assert.Equal("orders-in", Assert.Single(provider.GetServices<SourcePort>()).Name);
-        Assert.NotNull(provider.GetRequiredService<SendSideRun>());
+        Assert.NotNull(provider.GetRequiredService<SendSideService>());
     }
 
     [Fact]

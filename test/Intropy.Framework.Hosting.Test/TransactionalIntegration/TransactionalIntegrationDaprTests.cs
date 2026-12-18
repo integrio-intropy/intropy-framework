@@ -19,6 +19,7 @@ using Intropy.Framework.Hosting.TransactionalIntegration;
 using Intropy.Framework.Testing.Adapters;
 using Intropy.Framework.Testing.Delivery;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Intropy.Framework.Hosting.Test.TransactionalIntegration;
 
@@ -62,11 +63,9 @@ public class TransactionalIntegrationDaprTests : IAsyncLifetime
         var source = new InMemoryFileAdapter().AddFile("ORD-1001.json", "{\"orderId\":\"ORD-1001\"}");
         var sink = new RecordingSendPipeline();
         var completion = new QueueCheckedCompletion(this);
-        await using var provider = Services(client, source, sink, completion).BuildServiceProvider();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
-        var summary = await provider.GetRequiredService<TransactionalIntegrationJob<Context>>()
-            .ExecuteAsync(deadline.Token);
+        var summary = await RunOnceAsync(Services(client, source, sink, completion), deadline.Token);
         var delivered = await sink.Delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal("{\"orderId\":\"ORD-1001\"}", Encoding.UTF8.GetString(delivered));
@@ -84,12 +83,10 @@ public class TransactionalIntegrationDaprTests : IAsyncLifetime
         var source = new InMemoryFileAdapter().AddFile("ORD-1001.json", payload);
         var claims = new InMemoryFileAdapter();
         var sink = new RecordingSendPipeline();
-        await using var provider = Services(client, source, sink, FileCompletion.Delete,
-            claimStore: claims).BuildServiceProvider();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
-        var summary = await provider.GetRequiredService<TransactionalIntegrationJob<Context>>()
-            .ExecuteAsync(deadline.Token);
+        var summary = await RunOnceAsync(Services(client, source, sink, FileCompletion.Delete,
+            claimStore: claims), deadline.Token);
         var delivered = await sink.Delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         // The payload went to the claim store and came back out of it, over a real broker, without the
@@ -114,12 +111,10 @@ public class TransactionalIntegrationDaprTests : IAsyncLifetime
         var source = new InMemoryFileAdapter().AddFile("ORD-1003.json", payload);
         var claims = new InMemoryFileAdapter();
         var sink = new RecordingSendPipeline();
-        await using var provider = Services(client, source, sink, FileCompletion.Delete,
-            claimStore: claims, claimCheckMode: ClaimCheckMode.Never).BuildServiceProvider();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
-        var summary = await provider.GetRequiredService<TransactionalIntegrationJob<Context>>()
-            .ExecuteAsync(deadline.Token);
+        var summary = await RunOnceAsync(Services(client, source, sink, FileCompletion.Delete,
+            claimStore: claims, claimCheckMode: ClaimCheckMode.Never), deadline.Token);
         var delivered = await sink.Delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(payload, Encoding.UTF8.GetString(delivered));
@@ -137,16 +132,44 @@ public class TransactionalIntegrationDaprTests : IAsyncLifetime
         // Any source listing/reading would throw: the gate must fail before source I/O begins.
         source.ReadException = new InvalidOperationException("The source must not be touched while probing");
         var sink = new RecordingSendPipeline();
-        await using var provider = Services(client, source, sink, FileCompletion.Delete,
-            internalQueueReadyTimeout: TimeSpan.FromSeconds(2)).BuildServiceProvider();
+        using var host = Host(Services(client, source, sink, FileCompletion.Delete,
+            internalQueueReadyTimeout: TimeSpan.FromSeconds(2)));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-        var exitCode = await provider.GetRequiredService<JobRunner>().RunAsync(deadline.Token);
+        var exitCode = await host.RunComponentAsync(deadline.Token);
 
         Assert.Equal(JobExitCodes.InfrastructureFailure, exitCode);
         Assert.True(source.Files.ContainsKey("ORD-1001.json"));
         Assert.Equal(0, sink.Count);
         Assert.False(await QueueExistsAsync());
+    }
+
+    private static IHost Host(ServiceCollection services) =>
+        new HostBuilder().ConfigureServices(host =>
+        {
+            foreach (var service in services)
+                host.Add(service);
+        }).Build();
+
+    /// <summary>Runs the integration's job once inside a started host, then drains the send side
+    /// and stops the host, the way a run-once process does around its sidecar.</summary>
+    private static async Task<RunSummary> RunOnceAsync(ServiceCollection services, CancellationToken ct)
+    {
+        using var host = Host(services);
+        await host.StartAsync(ct);
+        try
+        {
+            RunSummary summary;
+            await using (var scope = host.Services.CreateAsyncScope())
+                summary = await scope.ServiceProvider.GetRequiredService<TransactionalIntegrationJob<Context>>()
+                    .ExecuteAsync(ct);
+            await host.Services.GetRequiredService<SendSideService>().DrainAsync(ct);
+            return summary;
+        }
+        finally
+        {
+            await host.StopAsync(CancellationToken.None);
+        }
     }
 
     private ServiceCollection Services(DaprClient client, IFileAdapter source, ISendPipeline<Context> sink,

@@ -70,7 +70,8 @@ public static class JobServiceCollectionExtensions
             sp.GetRequiredService<DaprClient>(),
             sp.GetRequiredService<IServiceScopeFactory>(),
             sp.GetRequiredService<JobRegistration>(),
-            sp.GetRequiredService<ILoggerFactory>()));
+            sp.GetRequiredService<ILoggerFactory>(),
+            sp.GetServices<IDrainBeforeExit>()));
 
         return services;
     }

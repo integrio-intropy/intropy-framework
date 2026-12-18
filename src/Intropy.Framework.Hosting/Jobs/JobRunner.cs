@@ -8,8 +8,9 @@ namespace Intropy.Framework.Hosting.Jobs;
 
 /// <summary>
 /// Runs an <see cref="IJob"/> once: waits for the Dapr sidecar, executes the job in its own DI
-/// scope inside a traced activity, shuts the sidecar down (see <see cref="JobOptions.SidecarShutdown"/>),
-/// and maps the outcome to an exit code (see <see cref="JobExitCodes"/>).
+/// scope inside a traced activity, finishes the work registered as <see cref="IDrainBeforeExit"/>,
+/// shuts the sidecar down (see <see cref="JobOptions.SidecarShutdown"/>), and maps the outcome to
+/// an exit code (see <see cref="JobExitCodes"/>).
 /// </summary>
 internal sealed class JobRunner
 {
@@ -17,6 +18,7 @@ internal sealed class JobRunner
     private readonly IServiceScopeFactory _scopes;
     private readonly JobRegistration _registration;
     private readonly JobOptions _options;
+    private readonly IReadOnlyList<IDrainBeforeExit> _drains;
     private readonly ILogger<JobRunner> _logger;
 
     /// <summary>
@@ -26,16 +28,19 @@ internal sealed class JobRunner
     /// <param name="scopes">Creates the scope each run resolves its job in.</param>
     /// <param name="registration">The job to run, and its options.</param>
     /// <param name="loggerFactory">Logger factory for creating loggers.</param>
+    /// <param name="drains">Work finished after the run, before the sidecar shuts down.</param>
     internal JobRunner(
         DaprClient daprClient,
         IServiceScopeFactory scopes,
         JobRegistration registration,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        IEnumerable<IDrainBeforeExit>? drains = null)
     {
         _daprClient = daprClient;
         _scopes = scopes;
         _registration = registration;
         _options = registration.Options;
+        _drains = drains?.ToList() ?? [];
         _logger = loggerFactory.CreateLogger<JobRunner>();
     }
 
@@ -89,7 +94,24 @@ internal sealed class JobRunner
         }
         finally
         {
+            await DrainAsync(ct);
             await ShutdownSidecarAsync(outcome);
+        }
+    }
+
+    private async Task DrainAsync(CancellationToken ct)
+    {
+        foreach (var drain in _drains)
+        {
+            try
+            {
+                await drain.DrainAsync(ct);
+            }
+            catch (Exception e)
+            {
+                // The run's outcome is already decided; what is left is redelivered to the next run.
+                _logger.LogWarning(e, "Job {JobName} could not finish its work after the run", _options.JobName);
+            }
         }
     }
 
