@@ -179,12 +179,18 @@ each event of the job's input binding starts one run. The binding is named
   for; Kubernetes stops the sidecar with the pod. `SidecarTimeout`, `SidecarShutdown` and
   `SidecarShutdownTimeout` do not apply, and a startup log line says so.
 - **Validated at startup.** The job is resolved once when the host starts: a job that cannot be
-  composed stops the process with exit code 2 before the first trigger.
+  composed stops the process with exit code 2 before the first trigger. Triggers are accepted only
+  after this check; one that arrives earlier is acknowledged and skipped.
 - **Stopping.** SIGTERM stops accepting triggers, cancels the run in progress (`interrupted`), and
-  waits for it. The process exits 0.
+  waits for it up to the host's shutdown timeout (`HostOptions.ShutdownTimeout`, 30 seconds by
+  default; a Transactional Integration raises it to its `PostIdleGracePeriod` plus 15 seconds). A
+  run still going after that is abandoned while the host shuts down, and the item it was handling
+  is retried on the next run. The process exits 0. Raise the shutdown timeout for items that take
+  longer to finish, and keep `terminationGracePeriodSeconds` above it.
 
 The callback listens on `JobOptions.CallbackPort`, else `APP_PORT`, else 8080. A Transactional
-Integration serves the trigger on its send side's callback (`TransactionalIntegrationOptions.CallbackPort`).
+Integration serves the trigger on its send side's callback (`TransactionalIntegrationOptions.CallbackPort`);
+setting `JobOptions.CallbackPort` on it fails registration.
 An input binding other than the job's, scoped to the same app, is refused with `NotFound`.
 
 ### Manifests
