@@ -102,6 +102,74 @@ public class FileAdapterTracingTests
         Assert.Equal(path, delete.GetTagItem("file.path"));
     }
 
+    [Fact]
+    public async Task ServerAddressFromTheBinding_IsOnEveryOperationsSpan_AndNoOtherMetadataIs()
+    {
+        var spans = await RunSmbOperationsAsync(new Dictionary<string, string>
+        {
+            ["serverAddress"] = "fs01.corp.example.com",
+            ["somethingElse"] = "not for the span"
+        });
+
+        Assert.Equal(5, spans.Count);
+        Assert.All(spans, span =>
+        {
+            Assert.Equal("fs01.corp.example.com", span.GetTagItem("server.address"));
+            Assert.DoesNotContain(span.TagObjects, tag => Equals(tag.Value, "not for the span"));
+        });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task WithoutAServerAddressFromTheBinding_TheSpansHaveNone(string? address)
+    {
+        var metadata = new Dictionary<string, string>();
+        if (address is not null)
+            metadata["serverAddress"] = address;
+
+        var spans = await RunSmbOperationsAsync(metadata);
+
+        Assert.Equal(5, spans.Count);
+        Assert.All(spans, span => Assert.DoesNotContain(span.TagObjects, tag => tag.Key == "server.address"));
+    }
+
+    [Fact]
+    public async Task AWriteFoundAlreadyDone_StillNamesTheServer()
+    {
+        using var client = Substitute.For<DaprClient>();
+        client.InvokeBindingAsync(Arg.Any<BindingRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<BindingRequest>() is { Operation: "get" } get
+                ? Task.FromResult(new BindingResponse(get, new byte[] { 1 },
+                    new Dictionary<string, string> { ["serverAddress"] = "fs01.corp.example.com" }))
+                : Task.FromException<BindingResponse>(new IOException("already exists")));
+        var adapter = new SmbAdapter(client, new FileAdapterOptions("partner-share"));
+
+        var span = Assert.Single(await CaptureAdapterSpansAsync(() =>
+            adapter.WriteAsync("order.json", new byte[] { 1 })));
+
+        Assert.Equal(true, span.GetTagItem("intropy.file.already_written"));
+        Assert.Equal("fs01.corp.example.com", span.GetTagItem("server.address"));
+    }
+
+    /// <summary>Runs all five operations against a binding that answers with <paramref name="metadata"/>.</summary>
+    private static async Task<List<Activity>> RunSmbOperationsAsync(Dictionary<string, string> metadata)
+    {
+        using var client = Substitute.For<DaprClient>();
+        client.InvokeBindingAsync(Arg.Any<BindingRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => new BindingResponse(call.Arg<BindingRequest>(), "[]"u8.ToArray(), metadata));
+        var adapter = new SmbAdapter(client, new FileAdapterOptions("partner-share"));
+
+        return await CaptureAdapterSpansAsync(async () =>
+        {
+            await adapter.ListAsync();
+            await adapter.GetContentAsync("order.json");
+            await adapter.WriteAsync("order.json", new byte[] { 1 });
+            await adapter.MoveAsync("order.json", "archive");
+            await adapter.DeleteAsync("order.json");
+        });
+    }
+
     /// <summary>A listing of two files, one of which the <c>.json</c> filter drops.</summary>
     private static string ListResponse(string kind) => kind switch
     {

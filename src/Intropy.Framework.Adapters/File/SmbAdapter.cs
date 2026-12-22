@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dapr.Client;
 using Intropy.Framework.Adapters.Common;
 
@@ -47,13 +48,14 @@ public class SmbAdapter(DaprClient daprClient, FileAdapterOptions options)
     /// <summary>Reads the file back: the same bytes mean an earlier attempt of this write landed.
     /// Any failure to read it means no, and the write's own error stands. Not exclusive: the
     /// partner may already be reading the file we wrote.</summary>
-    internal override async Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, CancellationToken ct)
+    internal override async Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, Activity? activity,
+        CancellationToken ct)
     {
         try
         {
             var request = new BindingRequest(Options.DaprBindingName, GetOperation)
                 { Metadata = { [FileNameMetadataKey] = path } };
-            var response = await DaprClient.InvokeBindingAsync(request, ct);
+            var response = await InvokeAsync(request, activity, ct);
             return response.Data.Span.SequenceEqual(content);
         }
         catch (Exception)
@@ -84,7 +86,7 @@ public class SmbAdapter(DaprClient daprClient, FileAdapterOptions options)
             var newPath = CombinePath(destinationBasePath, newFileName ?? fileName);
             request.Metadata[NewFileNameKey] = newPath;
             activity?.SetTag("intropy.file.new_path", newPath);
-            await DaprClient.InvokeBindingAsync(request, ct);
+            await InvokeAsync(request, activity, ct);
             return true;
         }, ct);
     }

@@ -30,6 +30,10 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
     internal const string CreateOperation = "create";
     internal const string DeleteOperation = "delete";
 
+    /// <summary>The response metadata key under which a binding names the server it reached. Part of
+    /// the Intropy file binding contract; Dapr's own bindings do not send it.</summary>
+    internal const string ServerAddressMetadataKey = "serverAddress";
+
     private readonly FileAdapterOptions _options;
 
     internal DaprBindingFileAdapter(DaprClient daprClient, FileAdapterOptions options)
@@ -81,7 +85,8 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
     /// <summary>Whether a failed create still left <paramref name="content"/> at
     /// <paramref name="path"/>, so the write is done. The default is no: bindings that overwrite
     /// never refuse a write because the file is there.</summary>
-    internal virtual Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, CancellationToken ct) =>
+    internal virtual Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, Activity? activity,
+        CancellationToken ct) =>
         Task.FromResult(false);
 
     /// <inheritdoc/>
@@ -89,7 +94,7 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
         TraceAsync(ListOperation, async activity =>
         {
             activity?.SetTag("file.directory", _options.BasePath);
-            var response = await DaprClient.InvokeBindingAsync(BuildListRequest(), ct);
+            var response = await InvokeAsync(BuildListRequest(), activity, ct);
 
             var files = ParseListResponse(response);
             activity?.SetTag("intropy.file.listed", files.Count);
@@ -111,7 +116,7 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
         {
             var request = BuildPathRequest(GetOperation, _options.BasePath, fileName, activity);
             AddGetMetadata(request.Metadata);
-            var response = await DaprClient.InvokeBindingAsync(request, ct);
+            var response = await InvokeAsync(request, activity, ct);
             var content = Unwrap(response.Data);
             activity?.SetTag("file.size", content.Length);
             return content;
@@ -132,12 +137,12 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
             activity?.SetTag("file.size", content.Length);
             try
             {
-                await DaprClient.InvokeBindingAsync(request, ct);
+                await InvokeAsync(request, activity, ct);
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 // A retried write whose first attempt landed: the file is there, with this content.
-                if (!await IsAlreadyWrittenAsync(request.Metadata[FileNameMetadataKey], content, ct))
+                if (!await IsAlreadyWrittenAsync(request.Metadata[FileNameMetadataKey], content, activity, ct))
                     throw;
                 activity?.SetTag("intropy.file.already_written", true);
             }
@@ -154,7 +159,7 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
         {
             var request = BuildPathRequest(DeleteOperation, _options.BasePath, fileName, activity);
             AddDeleteMetadata(request.Metadata);
-            await DaprClient.InvokeBindingAsync(request, ct);
+            await InvokeAsync(request, activity, ct);
             return true;
         }, ct);
     }
@@ -177,6 +182,19 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
             RecordFailure(activity, e, ct);
             throw;
         }
+    }
+
+    /// <summary>Calls the binding, and tags the span with the server it reached when the binding says
+    /// so (<c>server.address</c>). The address lives in the Dapr component, so only the binding knows
+    /// it. No other response metadata reaches the span.</summary>
+    internal async Task<BindingResponse> InvokeAsync(BindingRequest request, Activity? activity, CancellationToken ct)
+    {
+        var response = await DaprClient.InvokeBindingAsync(request, ct);
+        if (response?.Metadata is { } metadata
+            && metadata.TryGetValue(ServerAddressMetadataKey, out var address)
+            && !string.IsNullOrWhiteSpace(address))
+            activity?.SetTag("server.address", address);
+        return response!;
     }
 
     internal BindingRequest BuildPathRequest(string operation, string basePath, string fileName, Activity? activity)
