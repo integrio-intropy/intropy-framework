@@ -134,6 +134,24 @@ public class FileAdapterTracingTests
         Assert.All(spans, span => Assert.DoesNotContain(span.TagObjects, tag => tag.Key == "server.address"));
     }
 
+    [Fact]
+    public async Task AWriteFoundAlreadyDone_StillNamesTheServer()
+    {
+        using var client = Substitute.For<DaprClient>();
+        client.InvokeBindingAsync(Arg.Any<BindingRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<BindingRequest>() is { Operation: "get" } get
+                ? Task.FromResult(new BindingResponse(get, new byte[] { 1 },
+                    new Dictionary<string, string> { ["serverAddress"] = "fs01.corp.example.com" }))
+                : Task.FromException<BindingResponse>(new IOException("already exists")));
+        var adapter = new SmbAdapter(client, new FileAdapterOptions("partner-share"));
+
+        var span = Assert.Single(await CaptureAdapterSpansAsync(() =>
+            adapter.WriteAsync("order.json", new byte[] { 1 })));
+
+        Assert.Equal(true, span.GetTagItem("intropy.file.already_written"));
+        Assert.Equal("fs01.corp.example.com", span.GetTagItem("server.address"));
+    }
+
     /// <summary>Runs all five operations against a binding that answers with <paramref name="metadata"/>.</summary>
     private static async Task<List<Activity>> RunSmbOperationsAsync(Dictionary<string, string> metadata)
     {

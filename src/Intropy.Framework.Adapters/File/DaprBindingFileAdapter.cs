@@ -85,7 +85,8 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
     /// <summary>Whether a failed create still left <paramref name="content"/> at
     /// <paramref name="path"/>, so the write is done. The default is no: bindings that overwrite
     /// never refuse a write because the file is there.</summary>
-    internal virtual Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, CancellationToken ct) =>
+    internal virtual Task<bool> IsAlreadyWrittenAsync(string path, byte[] content, Activity? activity,
+        CancellationToken ct) =>
         Task.FromResult(false);
 
     /// <inheritdoc/>
@@ -141,7 +142,7 @@ public abstract class DaprBindingFileAdapter : IFileAdapter
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 // A retried write whose first attempt landed: the file is there, with this content.
-                if (!await IsAlreadyWrittenAsync(request.Metadata[FileNameMetadataKey], content, ct))
+                if (!await IsAlreadyWrittenAsync(request.Metadata[FileNameMetadataKey], content, activity, ct))
                     throw;
                 activity?.SetTag("intropy.file.already_written", true);
             }
