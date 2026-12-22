@@ -156,6 +156,7 @@ operation: `list`, `get`, `create` or `delete`, and `rename` for an SMB move.
 | `intropy.file.adapter` | all | `local`, `sftp`, `smb` or `azure_blob` |
 | `intropy.file.binding` | all | The Dapr binding name |
 | `intropy.file.operation` | all | `list`, `get`, `create`, `delete` or `rename` |
+| `server.address` | all, on success | The server's host name, when the binding reports it: the Intropy FTP and SMB bindings do, Dapr's own (SFTP, local, blob) do not |
 | `file.directory` | `list` | The base path listed |
 | `intropy.file.listed` / `intropy.file.matched` | `list` | Files the binding returned / files left after `FileNameRegex` |
 | `file.name`, `file.path` | `get`, `create`, `delete`, `rename` | The file name, and the path sent to the binding |

@@ -84,7 +84,7 @@ public class SmbAdapter(DaprClient daprClient, FileAdapterOptions options)
             var newPath = CombinePath(destinationBasePath, newFileName ?? fileName);
             request.Metadata[NewFileNameKey] = newPath;
             activity?.SetTag("intropy.file.new_path", newPath);
-            await DaprClient.InvokeBindingAsync(request, ct);
+            await InvokeAsync(request, activity, ct);
             return true;
         }, ct);
     }
